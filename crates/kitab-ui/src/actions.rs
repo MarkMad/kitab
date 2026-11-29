@@ -21,6 +21,8 @@ actions!(
         MoveTabRight,
         ShowHome,
         ReopenClosedTab,
+        // Settings › Reading › Private reading, on or off (asks first to turn on).
+        TogglePrivate,
         SelectTab1,
         SelectTab2,
         SelectTab3,

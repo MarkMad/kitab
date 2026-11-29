@@ -514,8 +514,8 @@ fn block_el(d: &Draw, block: &Block, depth: usize, cx: &mut Context<Reader>) -> 
             .into_any_element(),
         Block::Code { lang, text, tokens } => code_el(d, lang, text, tokens, cx),
         Block::Mermaid(src) => mermaid_el(d, src),
-        Block::Math(src) => match kitab_md::math::parse(src) {
-            Ok(node) => super::math_view::display(d.st, &node, BODY * d.scale * 1.15),
+        Block::Math(src) => match &*parsed_math(src) {
+            Ok(node) => super::math_view::display(d.st, node, BODY * d.scale * 1.15),
             Err(e) => source_box(d, "Math", &format!("Can't read this TeX: {e}"), src),
         },
         Block::Table { aligns, head, rows } => table_el(d, aligns, head, rows, cx),
@@ -1551,7 +1551,7 @@ fn image_el(d: &Draw, src: &str, alt: &str, size: (Option<f32>, Option<f32>)) ->
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_default();
-        let exists = path.is_file();
+        let exists = is_file(&path);
         return div()
             .id(d.id("md-media"))
             .my(d.px(6.0))
@@ -1587,7 +1587,7 @@ fn image_el(d: &Draw, src: &str, alt: &str, size: (Option<f32>, Option<f32>)) ->
             .when(!exists, |el| el.child("(not found)"))
             .into_any_element();
     }
-    if path.is_file() {
+    if is_file(&path) {
         let (w, h) = size;
         img(path)
             .max_w_full()
@@ -1601,6 +1601,54 @@ fn image_el(d: &Draw, src: &str, alt: &str, size: (Option<f32>, Option<f32>)) ->
             if alt.is_empty() { src } else { alt }
         ))
     }
+}
+
+/// TeX parsed once, not every frame a block is on screen (the cache is
+/// small and starts over when full).
+fn parsed_math(src: &str) -> std::rc::Rc<Result<kitab_md::math::Node, String>> {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    use std::rc::Rc;
+    thread_local! {
+        static MATH: RefCell<HashMap<String, Rc<Result<kitab_md::math::Node, String>>>> =
+            RefCell::new(HashMap::new());
+    }
+    MATH.with_borrow_mut(|m| {
+        if let Some(hit) = m.get(src) {
+            return hit.clone();
+        }
+        if m.len() >= 1024 {
+            m.clear();
+        }
+        let parsed = Rc::new(kitab_md::math::parse(src));
+        m.insert(src.to_string(), parsed.clone());
+        parsed
+    })
+}
+
+/// Whether a picture's file is there, asked of the disk at most every two
+/// seconds per file rather than every frame (a slow or network drive would
+/// stall scrolling).
+fn is_file(path: &Path) -> bool {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    use std::time::{Duration, Instant};
+    thread_local! {
+        static SEEN: RefCell<HashMap<PathBuf, (bool, Instant)>> = RefCell::new(HashMap::new());
+    }
+    SEEN.with_borrow_mut(|m| {
+        if let Some(&(there, at)) = m.get(path)
+            && at.elapsed() < Duration::from_secs(2)
+        {
+            return there;
+        }
+        if m.len() >= 512 {
+            m.clear();
+        }
+        let there = path.is_file();
+        m.insert(path.to_path_buf(), (there, Instant::now()));
+        there
+    })
 }
 
 fn text_el(d: &Draw, inlines: &[Inline], base: Base, _cx: &mut Context<Reader>) -> AnyElement {
@@ -1617,8 +1665,8 @@ fn text_el(d: &Draw, inlines: &[Inline], base: Base, _cx: &mut Context<Reader>) 
         // read stays as its source, marked.
         let mut bad_math = false;
         let piece: String = if style.math {
-            match kitab_md::math::parse(piece) {
-                Ok(node) => kitab_md::math::to_line(&node),
+            match &*parsed_math(piece) {
+                Ok(node) => kitab_md::math::to_line(node),
                 Err(_) => {
                     bad_math = true;
                     format!("${piece}$ ⚠")

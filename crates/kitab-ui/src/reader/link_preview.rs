@@ -18,7 +18,6 @@ use kitab_core::{Link, LinkTarget, RenderRequest, TilePx};
 /// The card at its widest and narrowest (Look up's card is 400), and its
 /// side padding.
 const CARD_W: f32 = 400.0;
-const MIN_W: f32 = 320.0;
 const PAD: f32 = 16.0;
 const INNER_W: f32 = CARD_W - 2.0 * PAD;
 /// The tallest band of the page drawn, in points, and the tallest the
@@ -64,6 +63,9 @@ enum Drawn {
 
 /// A reference's text at most this long; the rest is a Go there away.
 const TEXT_MAX: usize = 600;
+
+/// How long Ctrl (Cmd) stays down over a link before its card opens.
+const PEEK_AFTER: Duration = Duration::from_millis(350);
 
 pub(super) struct BackHint {
     /// The page the jump left from.
@@ -184,6 +186,8 @@ impl Reader {
             from,
             rect: link.rect,
         });
+        // One floating card at a time: Look up's closes.
+        cx.emit(ReaderEvent::CloseLookup);
         cx.notify();
         let req = RenderRequest {
             page,
@@ -246,6 +250,71 @@ impl Reader {
         .detach();
     }
 
+    /// Ctrl (Cmd) held over a link: its card opens once the key has stayed
+    /// down a moment over the same link, with no other key, modifier or
+    /// wheel in between. Ctrl+C, Ctrl+F or Ctrl+wheel over a link never
+    /// opens one. Focus stays where it is (the find field keeps it).
+    pub(super) fn arm_peek(
+        &mut self,
+        ix: usize,
+        link: &Link,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !Style::get(cx).link_preview
+            || !matches!(link.target, LinkTarget::Page { .. })
+            || self.previewing(ix, link.rect)
+            || self.peek_armed == Some((ix, link.rect))
+        {
+            return;
+        }
+        self.peek_armed = Some((ix, link.rect));
+        let serial = self.peek_serial;
+        let link = link.clone();
+        let timer = cx.background_executor().timer(PEEK_AFTER);
+        cx.spawn_in(window, async move |this, cx| {
+            timer.await;
+            let _ = this.update_in(cx, |r, window, cx| {
+                let still = r.peek_serial == serial
+                    && r.peek_armed == Some((ix, link.rect))
+                    && r.hover_link
+                        .as_ref()
+                        .is_some_and(|(i, l)| *i == ix && l.rect == link.rect);
+                r.peek_armed = None;
+                let m = window.modifiers();
+                if still && super::layer::peek_held(&m) && !m.shift && !m.alt {
+                    // Esc closes it: the reader takes focus only if nothing has it.
+                    if window.focused(cx).is_none() {
+                        window.focus(&r.focus);
+                    }
+                    r.close_note(cx);
+                    r.preview_link(
+                        &link,
+                        ix,
+                        window.mouse_position(),
+                        window.scale_factor(),
+                        cx,
+                    );
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The workspace opened its own card (Look up): this one closes.
+    pub fn close_floating(&mut self, cx: &mut Context<Self>) {
+        self.disarm_peek();
+        if self.link_preview.is_some() {
+            self.close_link_preview(cx);
+        }
+    }
+
+    /// A key, the wheel or another modifier: a Ctrl peek waiting to open won't.
+    pub(super) fn disarm_peek(&mut self) {
+        self.peek_serial = self.peek_serial.wrapping_add(1);
+        self.peek_armed = None;
+    }
+
     /// Whether the card is open for the link at `rect` on page `from`.
     pub(super) fn previewing(&self, from: usize, rect: kitab_core::RectPt) -> bool {
         self.link_preview
@@ -265,7 +334,7 @@ impl Reader {
         true
     }
 
-    fn go_to_preview(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn go_to_preview(&mut self, cx: &mut Context<Self>) {
         if let Some(mut p) = self.link_preview.take() {
             if let Some(image) = p.image.take() {
                 self.preview_released.push(image);
@@ -370,7 +439,16 @@ impl Reader {
                 } else {
                     picture.into_any_element()
                 };
-                (picture, (w + 2.0 * PAD).max(MIN_W))
+                // As wide as while it was being drawn, the picture centred:
+                // the card doesn't jump when it arrives.
+                (
+                    div()
+                        .flex()
+                        .justify_center()
+                        .child(picture)
+                        .into_any_element(),
+                    CARD_W,
+                )
             }
             (None, None) if p.failed => (
                 div()
@@ -437,10 +515,12 @@ impl Reader {
                     )
                     .child(
                         div()
+                            .id("link-preview-label")
                             .truncate()
                             .text_size(px(15.0))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(st.c(|c| c.text))
+                            .when(p.label.chars().count() > 34, |d| d.tip(p.label.clone()))
                             .child(p.label.clone()),
                     ),
             )
@@ -493,11 +573,16 @@ impl Reader {
                     .gap(px(6.0))
                     .rounded(px(7.0))
                     .cursor_pointer()
+                    .border_1()
+                    .border_color(st.c(|c| c.line))
                     .bg(st.c(|c| c.raised))
                     .hover(|d| d.bg(st.raised_hover()))
                     .text_size(px(12.5))
                     .text_color(st.c(|c| c.text))
-                    .tip("Back or Alt+Left comes back")
+                    .tip(
+                        crate::shortcuts::for_os("Enter · Back or Alt+Left comes back")
+                            .into_owned(),
+                    )
                     .on_click(cx.listener(|r, _, _, cx| r.go_to_preview(cx)))
                     .child("Go there")
                     .child(
@@ -558,7 +643,10 @@ impl Reader {
         Some(
             div()
                 .absolute()
-                .top(px(14.0 + self.top_inset))
+                // Below the markup bar when it's open, never over its tools.
+                .top(px(14.0
+                    + self.top_inset
+                    + if self.markup_on() { 54.0 } else { 0.0 }))
                 .left_0()
                 .right_0()
                 .flex()

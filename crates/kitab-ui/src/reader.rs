@@ -125,6 +125,9 @@ pub enum Status {
 /// Events the shell listens to (tab title, outline).
 pub enum ReaderEvent {
     Opened,
+    /// The page scrolled, or a link's card opened: the workspace's Look up
+    /// card closes (only one floating card at a time).
+    CloseLookup,
     PageChanged,
     /// Right click on the page area, at this window position.
     ContextMenu(Point<Pixels>),
@@ -374,6 +377,11 @@ pub struct Reader {
     preview_released: Vec<Arc<RenderImage>>,
     /// The link under the pointer (page, link), for Ctrl+hover.
     hover_link: Option<(usize, kitab_core::Link)>,
+    /// Bumped by any key, wheel or other modifier: a Ctrl peek waiting to
+    /// open checks it hasn't changed (`link_preview::arm_peek`).
+    peek_serial: u64,
+    /// The link a Ctrl peek is waiting to open (its page and place).
+    peek_armed: Option<(usize, kitab_core::RectPt)>,
     /// Bumped to end a live-reload loop.
     watch_gen: u64,
     /// Out of sight (another tab shows): it keeps only what it showed, and
@@ -533,6 +541,8 @@ impl Reader {
             preview_serial: 0,
             preview_released: Vec::new(),
             hover_link: None,
+            peek_serial: 0,
+            peek_armed: None,
             watch_gen: 0,
             parked: false,
             shrinking: false,
@@ -1471,6 +1481,13 @@ impl Reader {
         )
     }
 
+    /// The sheet's colour before its picture arrives: white, or what the
+    /// page colour makes of white (no white flash in Dark or Soft grey).
+    pub(crate) fn paper(&self, cx: &gpui::App) -> gpui::Hsla {
+        self.page_tint(cx)
+            .map_or_else(gpui::white, |t| t.paper().into())
+    }
+
     pub fn right_to_left(&self, cx: &gpui::App) -> bool {
         self.info.as_ref().is_some_and(|i| {
             i.right_to_left
@@ -2153,7 +2170,7 @@ impl Reader {
             .bg(if self.is_book() {
                 st.c(|c| c.bg)
             } else {
-                gpui::white()
+                self.paper(cx)
             })
             .map(|d| round_outer(d, radius, side))
             // A spread casts one shadow around both pages (`page_element`):
@@ -2846,29 +2863,21 @@ impl Reader {
             }))
             .on_action(cx.listener(|r, _: &FindNext, window, cx| r.find_step(true, window, cx)))
             .on_action(cx.listener(|r, _: &FindPrev, window, cx| r.find_step(false, window, cx)))
-            // Ctrl (Cmd) pressed while pointing at a link: its card.
+            // Ctrl (Cmd) held while pointing at a link: its card, after a
+            // moment (`arm_peek`), so Ctrl+C or Ctrl+wheel never opens one.
             .on_modifiers_changed(
                 cx.listener(|r, e: &gpui::ModifiersChangedEvent, window, cx| {
-                    if !layer::peek_held(&e.modifiers) || !Style::get(cx).link_preview {
-                        return;
-                    }
-                    let Some((ix, link)) = r.hover_link.clone() else {
-                        return;
-                    };
-                    if matches!(link.target, kitab_core::LinkTarget::Page { .. })
-                        && !r.previewing(ix, link.rect)
-                    {
-                        r.close_note(cx);
-                        r.preview_link(
-                            &link,
-                            ix,
-                            window.mouse_position(),
-                            window.scale_factor(),
-                            cx,
-                        );
+                    let m = &e.modifiers;
+                    if layer::peek_held(m) && !m.shift && !m.alt {
+                        if let Some((ix, link)) = r.hover_link.clone() {
+                            r.arm_peek(ix, &link, window, cx);
+                        }
+                    } else {
+                        r.disarm_peek();
                     }
                 }),
             )
+            .capture_key_down(cx.listener(|r, _: &gpui::KeyDownEvent, _, _| r.disarm_peek()))
             .on_action(cx.listener(|r, _: &HistoryBack, _, cx| r.history(true, cx)))
             .on_action(cx.listener(|r, _: &HistoryForward, _, cx| r.history(false, cx)))
             .on_mouse_down(
@@ -2889,6 +2898,19 @@ impl Reader {
                 cx.listener(|r, _, _, cx| r.history(false, cx)),
             )
             .on_key_down(cx.listener(|r, e: &gpui::KeyDownEvent, _, cx| {
+                // A link's or a note's card is open: Enter goes there.
+                if e.keystroke.key == "enter" && !e.keystroke.modifiers.modified() {
+                    if r.link_preview.is_some() {
+                        r.go_to_preview(cx);
+                        cx.stop_propagation();
+                        return;
+                    }
+                    if r.note.is_some() {
+                        r.go_to_note(cx);
+                        cx.stop_propagation();
+                        return;
+                    }
+                }
                 if r.placing && e.keystroke.key == "escape" {
                     r.stop_placing(cx);
                     cx.stop_propagation();
@@ -3132,6 +3154,12 @@ impl Reader {
                     .inset_0()
                     .on_scroll_wheel(cx.listener(|r, e: &ScrollWheelEvent, _, cx| {
                         r.scrolled = true;
+                        // The page moves under the floating cards: they close.
+                        r.disarm_peek();
+                        if r.link_preview.is_some() {
+                            r.close_link_preview(cx);
+                        }
+                        cx.emit(ReaderEvent::CloseLookup);
                         if e.modifiers.control || e.modifiers.platform {
                             // A pinch (touch screen, touchpad): fine steps,
                             // 200 px for each e-fold of the zoom.

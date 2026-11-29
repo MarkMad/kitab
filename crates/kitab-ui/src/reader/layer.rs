@@ -239,7 +239,7 @@ impl Reader {
                             }
                         })
                     })
-                    // Pointed at with Ctrl (Cmd) held: the card, at once.
+                    // Pointed at with Ctrl (Cmd) held: the card, after a moment.
                     .on_hover({
                         let link = link.clone();
                         cx.listener(move |r, over: &bool, _, _| {
@@ -257,10 +257,8 @@ impl Reader {
                     .on_mouse_move({
                         let link = link.clone();
                         cx.listener(move |r, e: &MouseMoveEvent, window, cx| {
-                            if previews && peek_held(&e.modifiers) && !r.previewing(ix, link.rect) {
-                                window.focus(&r.focus);
-                                r.close_note(cx);
-                                r.preview_link(&link, ix, e.position, window.scale_factor(), cx);
+                            if previews && peek_held(&e.modifiers) {
+                                r.arm_peek(ix, &link, window, cx);
                             }
                         })
                     })

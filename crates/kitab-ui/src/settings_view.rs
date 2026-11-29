@@ -120,6 +120,7 @@ fn found_marker(title: &str, outset: f32, radius: f32, st: &Style) -> Option<Any
     }
     use gpui::{Animation, AnimationExt};
     let accent = st.c(|c| c.accent);
+    let animate = st.animations;
     let scroll = f.scroll.clone();
     let pending = f.pending.clone();
     // Puts the row near the top of the panel, once, after layout.
@@ -156,9 +157,12 @@ fn found_marker(title: &str, outset: f32, radius: f32, st: &Style) -> Option<Any
             .with_animation(
                 ElementId::NamedInteger("found-glow".into(), f.serial),
                 Animation::new(GLOW),
-                // Holds, then fades out slowly.
-                |el, t| {
-                    let v = if t < 0.45 {
+                // Holds, then fades out slowly; with animations off it
+                // holds, then goes, without fading.
+                move |el, t| {
+                    let v = if !animate {
+                        if t < 1.0 { 1.0 } else { 0.0 }
+                    } else if t < 0.45 {
                         1.0
                     } else {
                         let u = (t - 0.45) / 0.55;
@@ -1481,7 +1485,8 @@ fn group(title: &str, note: Option<&str>, content: impl IntoElement, st: &Style)
                 .mt(px(-4.0))
                 .text_size(px(12.0))
                 .text_color(st.c(|c| c.muted))
-                .child(crate::i18n::tr_any(n).to_string())
+                // Shortcuts as the Mac writes them there (Cmd+G).
+                .child(crate::shortcuts::for_os(crate::i18n::tr_any(n)).into_owned())
         }))
         .child(content)
         .into_any_element()
@@ -1637,7 +1642,7 @@ fn icon_row(
                         div()
                             .text_size(px(12.0))
                             .text_color(st.c(|c| c.muted))
-                            .child(body.to_string()),
+                            .child(crate::shortcuts::for_os(body).into_owned()),
                     )
                 }),
         )

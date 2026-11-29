@@ -379,7 +379,7 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .rounded(px(6.0))
-                    .when(on, |d| d.bg(st.c(|c| c.hover)).text_color(st.c(|c| c.text)))
+                    .when(on, |d| d.bg(st.hover_bg()).text_color(st.c(|c| c.text)))
                     .when(!on, |d| {
                         d.hover(|d| d.bg(st.hover_bg()).text_color(st.c(|c| c.text)))
                     })

@@ -143,6 +143,13 @@ pub struct Workspace {
     toc_key: Option<TocKey>,
     /// The document the contents list is for, set as the sidebar draws.
     toc_reader: Option<Entity<Reader>>,
+    /// The page each row of the contents list last built points at: which
+    /// entry is ringed is worked out from these, so scrolling within a
+    /// section reuses the list instead of building it again per page.
+    toc_pages: Vec<Option<u32>>,
+    /// The contents list's rows, built when it changes, drawn as they
+    /// scroll into view.
+    toc_data: Option<Rc<TocData>>,
     /// Bumped when a section is folded or unfolded.
     toc_folds: u64,
     /// The search field over Contents and Bookmarks.
@@ -330,6 +337,8 @@ impl Workspace {
             toc_view: None,
             toc_key: None,
             toc_reader: None,
+            toc_pages: Vec::new(),
+            toc_data: None,
             toc_folds: 0,
             side_search: side_search::SideSearch::new(cx),
             panics_in_row: 0,
@@ -867,6 +876,11 @@ impl Workspace {
                     ReaderEvent::Password => this.open_password(window, cx),
                     ReaderEvent::SignaturePlaced(spot) => this.signature_placed(*spot, cx),
                     ReaderEvent::Signatures => cx.notify(),
+                    ReaderEvent::CloseLookup => {
+                        if this.card.is_open() {
+                            this.close_lookup(window, cx);
+                        }
+                    }
                     ReaderEvent::Released => {
                         for image in reader.update(cx, |r, _| r.take_released()) {
                             let _ = window.drop_image(image);
@@ -1238,6 +1252,17 @@ fn window_button(
         .into_any_element()
 }
 
+/// The contents list as last built: its rows, and what each row needs.
+struct TocData {
+    rows: Vec<TocRow>,
+    active: Option<usize>,
+    labels: Option<Vec<String>>,
+    markdown: bool,
+    reader: Entity<Reader>,
+    stagger: bool,
+    serial: u64,
+}
+
 /// One row of the contents list.
 struct TocRow {
     depth: usize,
@@ -1266,10 +1291,7 @@ fn flatten(
         let open = kids && ((it.open || depth == 0) != flipped);
         out.push(TocRow {
             depth,
-            item: OutlineItem {
-                children: Vec::new(),
-                ..it.clone()
-            },
+            item: shallow(it),
             key: key.clone(),
             kids,
             open,
@@ -1629,7 +1651,8 @@ impl Workspace {
                 .child(
                     div()
                         .id(("close", ix))
-                        .size(px(18.0))
+                        // A 22 px target, the icon as before.
+                        .size(px(22.0))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -1637,9 +1660,20 @@ impl Workspace {
                         .invisible()
                         .when(on, |d| d.visible())
                         .when((crowded || is_pin) && !on, |d| {
-                            d.absolute().right(px(6.0)).bg(st.c(|c| c.bg))
+                            d.absolute().right(px(4.0)).bg(st.c(|c| c.bg))
                         })
-                        .group_hover("tab", |d| d.visible())
+                        // Over the title on a narrow tab, it's filled with
+                        // the tab's own colour, hovered too, so no square of
+                        // another shade shows. (One group-hover style per
+                        // element: both go in this one.)
+                        .group_hover("tab", {
+                            let fill = ((crowded || is_pin) && !on)
+                                .then(|| st.c(|c| c.bg).blend(st.hover_bg()));
+                            move |d| match fill {
+                                Some(c) => d.visible().bg(c),
+                                None => d.visible(),
+                            }
+                        })
                         .hover(|d| d.bg(st.hover_bg()))
                         .tip("Close tab  Ctrl+W")
                         .on_click(cx.listener(move |ws, _, window, cx| {
@@ -1844,7 +1878,7 @@ impl Workspace {
         let key = TocKey {
             reader: reader.entity_id(),
             outline: outline_hash(r.outline()),
-            page: r.current_page(),
+            active: toc_active(&self.toc_pages, r.current_page() as u32),
             markdown: r.is_markdown(),
             folds: self.toc_folds,
             serial: self.sidebar_serial,
@@ -1908,173 +1942,215 @@ impl Workspace {
             (r.current_page() as u32, r.is_markdown())
         };
         let labels = reader.read(cx).labels(st).map(<[String]>::to_vec);
-        // The current entry: the last one whose page is at or before the current page.
-        let active_ix = rows
-            .iter()
-            .rposition(|row| row.item.page.is_some_and(|p| p <= current));
-        let mut col = div().flex().flex_col().gap(px(1.0)).p(px(8.0));
+        self.toc_pages = rows.iter().map(|row| row.item.page).collect();
+        let active_ix = toc_active(&self.toc_pages, current);
         if rows.is_empty() {
-            col = col.child(
-                div()
-                    .px(px(8.0))
-                    .py(px(6.0))
-                    .text_size(st.px(|m| m.ui_text))
-                    .text_color(st.c(|c| c.faint))
-                    .child(if query.is_empty() {
-                        "This document has no contents list."
-                    } else {
-                        "No headings match."
-                    }),
-            );
-        }
-        let stagger = st.animations && self.sidebar_serial > 0;
-        let serial = self.sidebar_serial;
-        for (ix, row) in rows.into_iter().enumerate() {
-            let TocRow {
-                depth,
-                item,
-                key,
-                kids,
-                open,
-            } = row;
-            let on = Some(ix) == active_ix;
-            let doc_path = reader.read(cx).path.clone();
-            let target = item.page;
-            let menu_reader = reader.clone();
-            let menu_title = item.title.clone();
-            let reader = reader.clone();
-            let row = div()
-                .id(("toc", ix))
-                .relative()
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(move |ws, e: &MouseDownEvent, window, cx| {
-                        ws.toc_menu(
-                            menu_reader.clone(),
-                            target,
-                            menu_title.clone(),
-                            e.position,
-                            window,
-                            cx,
-                        )
-                    }),
-                )
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .h(st.px(|m| m.list_row))
-                .pl(px(8.0 + depth.min(8) as f32 * 14.0))
-                .pr(px(8.0))
-                .rounded(st.px(|m| m.control_radius))
-                .text_size(st.px(|m| m.ui_text))
-                .text_color(if on {
-                    st.c(|c| c.text)
-                } else {
-                    st.c(|c| c.muted)
-                })
-                .when(on, |d| d.bg(st.c(|c| c.raised)).shadow(st.elev()))
-                .hover(|d| {
-                    d.bg(if on { st.raised_hover() } else { st.hover_bg() })
-                        .text_color(st.c(|c| c.text))
-                })
-                .on_click(move |_, _, cx| {
-                    if let Some(p) = target {
-                        reader.update(cx, |r, cx| r.jump_to(p, cx));
-                    }
-                })
-                .child(if kids {
-                    // Entries under it: a chevron that folds them away.
-                    div()
-                        .id(("toc-fold", ix))
-                        .size(px(16.0))
-                        .ml(px(-3.0))
-                        .mr(px(-3.0))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(4.0))
-                        .hover(|d| d.bg(st.hover_bg()))
-                        .tip(if open { "Fold" } else { "Unfold" })
-                        .on_click(cx.listener(move |ws, _, _, cx| {
-                            cx.stop_propagation();
-                            let set = ws.toc_toggled.entry(doc_path.clone()).or_default();
-                            if !set.remove(&key) {
-                                set.insert(key.clone());
-                            }
-                            ws.toc_folds += 1;
-                            cx.notify();
-                        }))
-                        .child(
-                            svg()
-                                .path(icon(if open {
-                                    "chevron-down"
-                                } else {
-                                    "chevron-right"
-                                }))
-                                .size(px(12.0))
-                                .text_color(if on {
-                                    st.c(|c| c.accent)
-                                } else {
-                                    st.c(|c| c.muted)
-                                }),
-                        )
-                        .into_any_element()
-                } else {
-                    div()
-                        .size(px(10.0))
-                        .flex_none()
-                        .rounded_full()
-                        .border_1()
-                        .border_color(if on {
-                            st.c(|c| c.accent)
-                        } else {
-                            st.c(|c| c.ring)
-                        })
-                        .when(on, |d| d.bg(st.c(|c| c.accent)))
-                        .into_any_element()
-                })
+            return div()
+                .p(px(8.0))
                 .child(
                     div()
-                        .flex_1()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        // A heading with no words still has a place in the
-                        // list: say so rather than show a blank row.
-                        .when(item.title.trim().is_empty(), |d| {
-                            d.italic().text_color(st.c(|c| c.faint))
-                        })
-                        .child(untitled(item.title, "Untitled section")),
-                )
-                // Markdown entries point at blocks, not pages: no number.
-                .children(item.page.filter(|_| !markdown).map(|p| {
-                    div()
-                        .text_size(px(11.5))
+                        .px(px(8.0))
+                        .py(px(6.0))
+                        .text_size(st.px(|m| m.ui_text))
                         .text_color(st.c(|c| c.faint))
-                        .child(labels.as_ref().map_or_else(
-                            || format!("{}", p + 1),
-                            |l| {
-                                l.get(p as usize)
-                                    .cloned()
-                                    .unwrap_or_else(|| format!("{}", p + 1))
-                            },
-                        ))
-                }));
-            col = col.child(motion::enter(
+                        .child(if query.is_empty() {
+                            "This document has no contents list."
+                        } else {
+                            "No headings match."
+                        }),
+                )
+                .into_any_element();
+        }
+        // Only the rows in view are built and drawn (a book's contents can
+        // run to thousands of entries; drawing them all, even reused from
+        // the last frame, cost a third of each scrolling frame).
+        let count = rows.len();
+        self.toc_data = Some(Rc::new(TocData {
+            rows,
+            active: active_ix,
+            labels,
+            markdown,
+            reader,
+            stagger: st.animations && self.sidebar_serial > 0,
+            serial: self.sidebar_serial,
+        }));
+        gpui::uniform_list(
+            "toc-list",
+            count,
+            cx.processor(|ws, range: std::ops::Range<usize>, _, cx| {
+                let Some(d) = ws.toc_data.clone() else {
+                    return Vec::new();
+                };
+                let st = Style::get(cx).clone();
+                let first = range.start;
+                range
+                    .filter(|&ix| ix < d.rows.len())
+                    .map(|ix| ws.toc_row(&d, ix, first, &st, cx))
+                    .collect()
+            }),
+        )
+        .size_full()
+        .py(px(8.0))
+        .into_any_element()
+    }
+
+    /// One row of the contents list; `first` is the first row in view.
+    fn toc_row(
+        &mut self,
+        d: &TocData,
+        ix: usize,
+        first: usize,
+        st: &Style,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let TocRow {
+            depth,
+            item,
+            key,
+            kids,
+            open,
+        } = &d.rows[ix];
+        let (depth, kids, open) = (*depth, *kids, *open);
+        let key = key.clone();
+        let item = shallow(item);
+        let on = Some(ix) == d.active;
+        let (labels, markdown) = (&d.labels, d.markdown);
+        let reader = d.reader.clone();
+        let doc_path = reader.read(cx).path.clone();
+        let target = item.page;
+        let menu_reader = reader.clone();
+        let menu_title = item.title.clone();
+        let reader = reader.clone();
+        let row = div()
+            .id(("toc", ix))
+            .relative()
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |ws, e: &MouseDownEvent, window, cx| {
+                    ws.toc_menu(
+                        menu_reader.clone(),
+                        target,
+                        menu_title.clone(),
+                        e.position,
+                        window,
+                        cx,
+                    )
+                }),
+            )
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .h(st.px(|m| m.list_row))
+            .pl(px(8.0 + depth.min(8) as f32 * 14.0))
+            .pr(px(8.0))
+            .rounded(st.px(|m| m.control_radius))
+            .text_size(st.px(|m| m.ui_text))
+            .text_color(if on {
+                st.c(|c| c.text)
+            } else {
+                st.c(|c| c.muted)
+            })
+            .when(on, |d| d.bg(st.c(|c| c.raised)).shadow(st.elev()))
+            .hover(|d| {
+                d.bg(if on { st.raised_hover() } else { st.hover_bg() })
+                    .text_color(st.c(|c| c.text))
+            })
+            .on_click(move |_, _, cx| {
+                if let Some(p) = target {
+                    reader.update(cx, |r, cx| r.jump_to(p, cx));
+                }
+            })
+            .child(if kids {
+                // Entries under it: a chevron that folds them away.
+                div()
+                    .id(("toc-fold", ix))
+                    .size(px(16.0))
+                    .ml(px(-3.0))
+                    .mr(px(-3.0))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(4.0))
+                    .hover(|d| d.bg(st.hover_bg()))
+                    .tip(if open { "Fold" } else { "Unfold" })
+                    .on_click(cx.listener(move |ws, _, _, cx| {
+                        cx.stop_propagation();
+                        let set = ws.toc_toggled.entry(doc_path.clone()).or_default();
+                        if !set.remove(&key) {
+                            set.insert(key.clone());
+                        }
+                        ws.toc_folds += 1;
+                        cx.notify();
+                    }))
+                    .child(
+                        svg()
+                            .path(icon(if open {
+                                "chevron-down"
+                            } else {
+                                "chevron-right"
+                            }))
+                            .size(px(12.0))
+                            .text_color(if on {
+                                st.c(|c| c.accent)
+                            } else {
+                                st.c(|c| c.muted)
+                            }),
+                    )
+                    .into_any_element()
+            } else {
+                div()
+                    .size(px(10.0))
+                    .flex_none()
+                    .rounded_full()
+                    .border_1()
+                    .border_color(if on {
+                        st.c(|c| c.accent)
+                    } else {
+                        st.c(|c| c.ring)
+                    })
+                    .when(on, |d| d.bg(st.c(|c| c.accent)))
+                    .into_any_element()
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    // A heading with no words still has a place in the
+                    // list: say so rather than show a blank row.
+                    .when(item.title.trim().is_empty(), |d| {
+                        d.italic().text_color(st.c(|c| c.faint))
+                    })
+                    .child(untitled(item.title, "Untitled section")),
+            )
+            // Markdown entries point at blocks, not pages: no number.
+            .children(item.page.filter(|_| !markdown).map(|p| {
+                div()
+                    .text_size(px(11.5))
+                    .text_color(st.c(|c| c.faint))
+                    .child(labels.as_ref().map_or_else(
+                        || format!("{}", p + 1),
+                        |l| {
+                            l.get(p as usize)
+                                .cloned()
+                                .unwrap_or_else(|| format!("{}", p + 1))
+                        },
+                    ))
+            }));
+        div()
+            .px(px(8.0))
+            .pb(px(1.0))
+            .child(motion::enter(
                 row,
-                ElementId::NamedInteger(format!("toc-{serial}").into(), ix as u64),
-                stagger,
+                ElementId::NamedInteger(format!("toc-{}", d.serial).into(), ix as u64),
+                d.stagger,
                 motion::From::Left(8.0),
                 motion::BASE,
-                motion::stagger(ix),
-            ));
-        }
-        div()
-            .id("toc-list")
-            .size_full()
-            .overflow_y_scroll()
-            .child(col)
+                // Staggered from the first row in view, not the list's top.
+                motion::stagger(ix.saturating_sub(first)),
+            ))
             .into_any_element()
     }
 
@@ -3575,13 +3651,32 @@ struct TocKey {
     /// The outline's titles, pages and shape (loaded later, reloaded, a
     /// Markdown heading edited).
     outline: u64,
-    page: usize,
+    /// The ringed entry (not the page: that changes far more often).
+    active: Option<usize>,
     markdown: bool,
     folds: u64,
     serial: u64,
     style: u64,
     /// The sidebar search's text.
     query: u64,
+}
+
+/// The contents list's current entry: the last one whose page is at or
+/// before the current page.
+fn toc_active(pages: &[Option<u32>], current: u32) -> Option<usize> {
+    pages.iter().rposition(|p| p.is_some_and(|p| p <= current))
+}
+
+/// An outline entry without the entries under it, for a row of the list
+/// (`..it.clone()` would copy the whole subtree only to drop it).
+pub(super) fn shallow(it: &OutlineItem) -> OutlineItem {
+    OutlineItem {
+        title: it.title.clone(),
+        page: it.page,
+        uri: it.uri.clone(),
+        open: it.open,
+        children: Vec::new(),
+    }
 }
 
 /// A fingerprint of an outline: titles, pages and nesting.
@@ -4018,6 +4113,9 @@ impl Workspace {
             }))
             .on_action(cx.listener(|ws, _: &MoveTabLeft, _, cx| ws.move_active_tab(-1, cx)))
             .on_action(cx.listener(|ws, _: &PinTab, _, cx| ws.toggle_pin_active(cx)))
+            .on_action(
+                cx.listener(|ws, _: &TogglePrivate, window, cx| ws.toggle_private(window, cx)),
+            )
             .on_action(cx.listener(|ws, _: &MoveTabRight, _, cx| ws.move_active_tab(1, cx)))
             .on_action(cx.listener(|ws, _: &ShowHome, window, cx| ws.show_home(window, cx)))
             .on_action(cx.listener(|ws, _: &ToggleSidebar, _, cx| ws.toggle_sidebar(cx)))
@@ -6694,6 +6792,43 @@ fn moved_index(a: usize, from: usize, to: usize) -> usize {
 #[cfg(test)]
 mod pin_tests {
     use super::moved_index;
+
+    #[test]
+    fn the_ringed_entry_is_the_last_at_or_before_the_page() {
+        use super::toc_active;
+        let pages = [Some(0), None, Some(4), Some(9), Some(9)];
+        assert_eq!(toc_active(&pages, 0), Some(0));
+        assert_eq!(toc_active(&pages, 3), Some(0));
+        assert_eq!(toc_active(&pages, 4), Some(2));
+        assert_eq!(toc_active(&pages, 50), Some(4));
+        assert_eq!(toc_active(&[None, Some(2)], 1), None);
+        assert_eq!(toc_active(&[], 1), None);
+    }
+
+    #[test]
+    fn a_row_keeps_its_entry_but_not_the_entries_under_it() {
+        use kitab_core::OutlineItem;
+        let leaf = |t: &str| OutlineItem {
+            title: t.into(),
+            page: Some(3),
+            uri: None,
+            open: false,
+            children: Vec::new(),
+        };
+        let it = OutlineItem {
+            title: "Part".into(),
+            page: Some(1),
+            uri: Some("u".into()),
+            open: true,
+            children: vec![leaf("a"), leaf("b")],
+        };
+        let row = super::shallow(&it);
+        assert_eq!(
+            (row.title.as_str(), row.page, row.uri.as_deref(), row.open),
+            ("Part", Some(1), Some("u"), true)
+        );
+        assert!(row.children.is_empty());
+    }
 
     #[test]
     fn moving_a_tab_keeps_the_others_in_order() {

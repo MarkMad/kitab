@@ -42,6 +42,9 @@ pub(super) struct Editor {
     dragging: bool,
     /// "Saved" shows for a moment after Ctrl+S.
     pub saved_note: Option<SharedString>,
+    /// The note is a failed save's: it shows in the error colour and stays
+    /// until the next edit or save.
+    pub save_failed: bool,
     /// Where the caret was when the view last followed it sideways: it
     /// follows again only when the caret moves, not while you scroll.
     followed: Cell<usize>,
@@ -106,6 +109,7 @@ impl Editor {
             generation: 0,
             dragging: false,
             saved_note: None,
+            save_failed: false,
             followed: Cell::new(usize::MAX),
             hscroll: Rc::new(Cell::new(0.0)),
             hmax: Rc::new(Cell::new(0.0)),
@@ -203,6 +207,20 @@ impl Editor {
         } else {
             self.hscroll.set(to);
         }
+    }
+
+    /// Bring the caret's line into view by the least scrolling: a line below
+    /// the view comes up to its bottom edge, one above it down to its top
+    /// (always to the top, moving down past the last visible line jumped a
+    /// whole screen).
+    fn reveal(&self, line: usize) {
+        let top = -f32::from(self.scroll.0.borrow().base_handle.offset().y) / self.line_h();
+        let strategy = if (line as f32) < top {
+            ScrollStrategy::Top
+        } else {
+            ScrollStrategy::Bottom
+        };
+        self.scroll.scroll_to_item(line, strategy);
     }
 
     /// The line with the most characters (the editor's font is monospaced),
@@ -449,6 +467,7 @@ impl Reader {
                 .await;
             let _ = this.update(cx, |r, cx| {
                 if let Some(md) = r.md.as_mut() {
+                    let failed = result.is_err();
                     let note = match result {
                         Ok(()) => {
                             md.source = saved_text.into();
@@ -461,6 +480,7 @@ impl Reader {
                     };
                     if let Some(e) = md.edit.as_mut() {
                         e.saved_note = Some(note.into());
+                        e.save_failed = failed;
                     }
                 }
                 cx.emit(ReaderEvent::PageChanged);
@@ -470,7 +490,9 @@ impl Reader {
                 cx.spawn(async move |this, cx| {
                     timer.await;
                     let _ = this.update(cx, |r, cx| {
-                        if let Some(e) = r.md.as_mut().and_then(|m| m.edit.as_mut()) {
+                        if let Some(e) = r.md.as_mut().and_then(|m| m.edit.as_mut())
+                            && !e.save_failed
+                        {
                             e.saved_note = None;
                             cx.notify();
                         }
@@ -488,25 +510,29 @@ impl Reader {
             return;
         };
         let line = edit.buf.line_of(edit.buf.head);
-        edit.scroll.scroll_to_item(line, ScrollStrategy::Top);
+        edit.reveal(line);
+        if edit.save_failed {
+            edit.save_failed = false;
+            edit.saved_note = None;
+        }
         edit.generation += 1;
-        let (generation, text) = (edit.generation, edit.buf.text().to_string());
+        let generation = edit.generation;
         cx.emit(ReaderEvent::PageChanged);
         cx.notify();
         let timer = cx.background_executor().timer(REPARSE_AFTER);
         cx.spawn(async move |this, cx| {
             timer.await;
-            let current = this
-                .update(cx, |r, _| {
+            // The text is copied once typing pauses, not on every key.
+            let _ = this.update(cx, |r, cx| {
+                let text =
                     r.md.as_ref()
                         .and_then(|m| m.edit.as_ref())
-                        .map(|e| e.generation)
-                })
-                .ok()
-                .flatten();
-            if current == Some(generation) {
-                let _ = this.update(cx, |r, cx| r.reparse(text, cx));
-            }
+                        .filter(|e| e.generation == generation)
+                        .map(|e| e.buf.text().to_string());
+                if let Some(text) = text {
+                    r.reparse(text, cx);
+                }
+            });
         })
         .detach();
     }
@@ -659,7 +685,7 @@ impl Reader {
                 self.edited(cx);
             } else if let Some(edit) = self.md.as_mut().and_then(|m| m.edit.as_mut()) {
                 let line = edit.buf.line_of(edit.buf.head);
-                edit.scroll.scroll_to_item(line, ScrollStrategy::Top);
+                edit.reveal(line);
                 cx.notify();
             }
         }
@@ -1084,6 +1110,7 @@ impl Reader {
         let focus = edit.focus.clone();
         let dirty = edit.buf.dirty;
         let note = edit.saved_note.clone();
+        let failed = edit.save_failed;
         let (line, col) = {
             let l = edit.buf.line_of(edit.buf.head);
             (
@@ -1142,8 +1169,16 @@ impl Reader {
             )
             .children(note.map(|n| {
                 div()
+                    .id("editor-save-note")
+                    .min_w_0()
+                    .truncate()
                     .text_size(px(12.5))
-                    .text_color(st.c(|c| c.ok))
+                    .text_color(if failed {
+                        st.c(|c| c.bad)
+                    } else {
+                        st.c(|c| c.ok)
+                    })
+                    .when(failed, |d| d.tip(n.clone()))
                     .child(n)
             }))
             .child(div().flex_1())

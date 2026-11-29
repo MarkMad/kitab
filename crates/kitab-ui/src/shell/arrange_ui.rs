@@ -237,7 +237,9 @@ impl Workspace {
             return;
         }
         self.exit_modal("arrange", window, cx, |ws, window, cx| {
-            if ws.arrange.take().is_some() {
+            if let Some(s) = ws.arrange.take() {
+                // The thumbnails' GPU copies go with the next frame.
+                ws.home.evicted.extend(s.thumbs.into_values());
                 ws.refocus(window, cx);
                 cx.notify();
             }
@@ -530,9 +532,12 @@ impl Workspace {
         let Ok(op) = self.arrange_op() else {
             return;
         };
-        let Some(s) = self.arrange.take() else {
+        let Some(mut s) = self.arrange.take() else {
             return;
         };
+        self.home
+            .evicted
+            .extend(s.thumbs.drain().map(|(_, image)| image));
         self.refocus(window, cx);
         cx.notify();
         let name = stem(&s.reader.read(cx).path);

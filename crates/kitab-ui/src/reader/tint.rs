@@ -34,6 +34,14 @@ impl Tint {
         }
     }
 
+    /// What white paper becomes: the sheet's colour before its picture
+    /// arrives, so a Dark or Soft grey page doesn't flash white.
+    pub(crate) fn paper(self) -> gpui::Rgba {
+        let mut p = [255, 255, 255, 255];
+        self.apply(&mut p);
+        gpui::rgb(u32::from(p[2]) << 16 | u32::from(p[1]) << 8 | u32::from(p[0]))
+    }
+
     /// Recolour BGRA pixels in place.
     pub(crate) fn apply(self, bgra: &mut [u8]) {
         for p in bgra.as_chunks_mut::<4>().0 {
@@ -104,5 +112,25 @@ mod tests {
         assert_eq!(px(t, [0, 0, 0]), [0, 0, 0]);
         let red = px(t, [220, 30, 30]);
         assert!(red[0] > red[1] + 100, "red stays red: {red:?}");
+    }
+
+    #[test]
+    fn the_sheet_before_its_picture_is_the_tinted_paper() {
+        let rgb = |t: Tint| {
+            let c = t.paper();
+            [c.r, c.g, c.b].map(|v| (v * 255.0).round() as u8)
+        };
+        // Soft grey: its grey, not white.
+        let grey = Tint::from_setting(PageColour::Grey, [0; 3], [0; 3]).unwrap();
+        assert_eq!(rgb(grey), SOFT_GREY);
+        // Dark: near black.
+        let dark = rgb(Tint::Dark);
+        assert!(dark.iter().all(|&v| v < 40), "{dark:?}");
+        // Theme: the theme's paper.
+        let theme = Tint::Theme {
+            paper: [40, 44, 52],
+            ink: [220, 220, 220],
+        };
+        assert_eq!(rgb(theme), [40, 44, 52]);
     }
 }

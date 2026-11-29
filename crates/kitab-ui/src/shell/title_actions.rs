@@ -74,13 +74,19 @@ impl Workspace {
     /// Width the actions take, for the tab strip's arithmetic.
     pub(super) fn title_actions_width(&self, st: &Style, crowded: bool, cx: &gpui::App) -> f32 {
         let buttons = self.title_buttons(st, crowded, cx);
-        if buttons.is_empty() {
+        let private = if st.private {
+            st.m().icon_button + 2.0
+        } else {
+            0.0
+        };
+        if buttons.is_empty() && !st.private {
             return 0.0;
         }
-        let w: f32 = buttons
+        let w: f32 = private
+            + buttons
             .iter()
             .map(|(_, b)| if b.icon.is_some() { st.m().icon_button } else { 46.0 } + 2.0)
-            .sum();
+            .sum::<f32>();
         w + 12.0
     }
 
@@ -91,7 +97,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let buttons = self.title_buttons(st, crowded, cx);
-        if buttons.is_empty() {
+        if buttons.is_empty() && !st.private {
             return None;
         }
         let reader = self.active_reader().cloned();
@@ -102,6 +108,17 @@ impl Workspace {
             .items_center()
             .gap(px(2.0))
             .mr(px(10.0));
+        // Private reading is on: said where it's always seen, and a click
+        // turns it off.
+        if st.private {
+            row = row.child(
+                // Shown "on", in the accent colour: a mode that is on.
+                icon_button("title-private", "eye-off", true, st)
+                    .flex_none()
+                    .tip("Private reading is on: Kitab doesn't remember what you open. Click to turn it off.")
+                    .on_click(cx.listener(|ws, _, window, cx| ws.toggle_private(window, cx))),
+            );
+        }
         for (tool, b) in buttons {
             let el = match b.icon {
                 Some(name) => icon_button(b.id.clone(), name, b.on, st).flex_none(),

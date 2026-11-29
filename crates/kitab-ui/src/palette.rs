@@ -166,6 +166,13 @@ pub const COMMANDS: &[Command] = &[
     cmd!("Find", "Next result", "search", true, FindNext),
     cmd!("Find", "Previous result", "search", true, FindPrev),
     // View
+    cmd!(
+        "View",
+        "Private reading on or off",
+        "incognito history remember forget clean slate",
+        false,
+        TogglePrivate
+    ),
     cmd!("View", "Zoom in", "bigger larger magnify", true, ZoomIn),
     cmd!("View", "Zoom out", "smaller", true, ZoomOut),
     cmd!("View", "Fit page", "whole", true, FitPage),

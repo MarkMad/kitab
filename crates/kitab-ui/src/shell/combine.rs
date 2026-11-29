@@ -214,7 +214,11 @@ impl Workspace {
             return;
         }
         self.exit_modal("combine", window, cx, |ws, window, cx| {
-            if ws.tools.combine.take().is_some() {
+            if let Some(d) = ws.tools.combine.take() {
+                // The covers' GPU copies go with the next frame.
+                ws.home
+                    .evicted
+                    .extend(d.items.into_iter().filter_map(|i| i.cover));
                 ws.refocus(window, cx);
                 cx.notify();
             }
@@ -237,7 +241,9 @@ impl Workspace {
         if let Some(d) = self.tools.combine.as_mut()
             && at < d.items.len()
         {
-            d.items.remove(at);
+            if let Some(cover) = d.items.remove(at).cover {
+                self.home.evicted.push(cover);
+            }
             d.sel = d.sel.min(d.items.len().saturating_sub(1));
             cx.notify();
         }

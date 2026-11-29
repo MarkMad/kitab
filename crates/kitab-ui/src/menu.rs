@@ -340,7 +340,7 @@ pub fn panel(
                         .rounded(st.px(|m| m.control_radius))
                         .text_size(st.px(|m| m.ui_text))
                         .text_color(fg)
-                        .when(menu.hi == Some(i), |d| d.bg(st.c(|c| c.hover)))
+                        .when(menu.hi == Some(i), |d| d.bg(st.hover_bg()))
                         .when(!disabled, |d| {
                             d.hover(|d| d.bg(st.hover_bg()))
                                 .on_click(move |_, window, cx| {

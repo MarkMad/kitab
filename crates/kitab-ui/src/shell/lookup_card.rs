@@ -13,6 +13,7 @@ use crate::icons::icon;
 use crate::lookup::Site;
 use crate::style::Style;
 use crate::tooltip::Tip;
+use gpui::prelude::FluentBuilder;
 use gpui::{
     Animation, AnimationExt, AnyElement, AppContext, Context, ElementId, FontWeight,
     InteractiveElement, IntoElement, ParentElement, Pixels, Point, StatefulInteractiveElement,
@@ -77,6 +78,10 @@ impl Workspace {
             None => State::Loading,
         };
         let loading = matches!(state, State::Loading);
+        // One floating card at a time: a link's preview closes.
+        if let Some(reader) = self.active_reader().cloned() {
+            reader.update(cx, |r, cx| r.close_floating(cx));
+        }
         self.card.open = Some(Open {
             site,
             query: query.clone(),
@@ -120,6 +125,14 @@ impl Workspace {
             });
         })
         .detach();
+    }
+
+    /// The card's last answer failed: ask again.
+    fn retry_lookup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(o) = self.card.open.as_ref() {
+            let (site, query, lang, at) = (o.site, o.query.clone(), o.lang, o.at);
+            self.open_lookup(site, query, lang, at, window, cx);
+        }
     }
 
     pub(super) fn close_lookup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -178,14 +191,17 @@ impl Workspace {
                                 _ => "Wikipedia",
                             }),
                     )
-                    .child(
+                    .child({
+                        let long = title.chars().count() > 34;
                         div()
+                            .id("lookup-title")
                             .truncate()
                             .text_size(px(16.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(st.c(|c| c.text))
-                            .child(title),
-                    ),
+                            .when(long, |d| d.tip(title.clone()))
+                            .child(title)
+                    }),
             )
             .child(
                 div()
@@ -217,7 +233,16 @@ impl Workspace {
         };
         let body: Vec<AnyElement> = match &open.state {
             State::Loading => vec![skeleton(site, open.serial, st)],
-            State::Failed(msg) => vec![note(msg.clone())],
+            State::Failed(msg) => vec![
+                note(msg.clone()),
+                div()
+                    .flex()
+                    .child(
+                        card_button("lookup-retry", "Try again", "refresh", st)
+                            .on_click(cx.listener(|ws, _, window, cx| ws.retry_lookup(window, cx))),
+                    )
+                    .into_any_element(),
+            ],
             // The text eases in where the skeleton was.
             State::Ready(e) => {
                 let text = div()
@@ -255,27 +280,9 @@ impl Workspace {
                     .child(site.credit()),
             )
             .child(
-                div()
-                    .id("lookup-browser")
-                    .h(px(28.0))
-                    .px(px(10.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .rounded(px(7.0))
-                    .cursor_pointer()
-                    .bg(st.c(|c| c.raised))
-                    .hover(|d| d.bg(st.raised_hover()))
-                    .text_size(px(12.5))
-                    .text_color(st.c(|c| c.text))
-                    .on_click(cx.listener(|ws, _, window, cx| ws.lookup_in_browser(window, cx)))
-                    .child(
-                        svg()
-                            .path(icon("external"))
-                            .size(px(13.0))
-                            .text_color(st.c(|c| c.muted)),
-                    )
-                    .child("Open in browser"),
+                card_button("lookup-browser", "Open in browser", "external", st)
+                    .tip("Enter")
+                    .on_click(cx.listener(|ws, _, window, cx| ws.lookup_in_browser(window, cx))),
             );
         let panel = div()
             .id("lookup-card")
@@ -292,6 +299,23 @@ impl Workspace {
             .key_context(OVERLAY)
             .track_focus(&self.overlay_focus)
             .on_action(cx.listener(|ws, _: &CloseOverlay, window, cx| ws.close_lookup(window, cx)))
+            // Enter opens the page in the browser. The keys that move
+            // through a document close the card and go to the page, so
+            // reading carries on as if it weren't there.
+            .on_key_down(cx.listener(|ws, e: &gpui::KeyDownEvent, window, cx| {
+                let k = &e.keystroke;
+                if k.key == "enter" && !k.modifiers.modified() {
+                    cx.stop_propagation();
+                    ws.lookup_in_browser(window, cx);
+                } else if PAGE_KEYS.contains(&k.key.as_str()) {
+                    cx.stop_propagation();
+                    ws.close_lookup(window, cx);
+                    let k = k.clone();
+                    window.defer(cx, move |window, cx| {
+                        window.dispatch_keystroke(k, cx);
+                    });
+                }
+            }))
             // A click anywhere else closes it; the page still gets the click.
             .on_mouse_down_out(cx.listener(|ws, _, window, cx| ws.close_lookup(window, cx)))
             .child(header)
@@ -320,7 +344,7 @@ impl Workspace {
         Some(
             deferred(
                 anchored()
-                    .position(open.at)
+                    .position(open.at + gpui::point(px(-12.0), px(22.0)))
                     .snap_to_window_with_margin(px(12.0))
                     .child(panel),
             )
@@ -328,6 +352,44 @@ impl Workspace {
             .into_any_element(),
         )
     }
+}
+
+/// Keys that move through a document: they pass from the card to the page.
+const PAGE_KEYS: &[&str] = &[
+    "up", "down", "left", "right", "pageup", "pagedown", "home", "end", "space",
+];
+
+/// A button on a floating card (Look up, link previews): outlined, so it
+/// reads as a button on the card's own colour.
+pub(crate) fn card_button(
+    id: &'static str,
+    label: &'static str,
+    icon_name: &str,
+    st: &Style,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .h(px(28.0))
+        .px(px(10.0))
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.0))
+        .rounded(px(7.0))
+        .cursor_pointer()
+        .border_1()
+        .border_color(st.c(|c| c.line))
+        .bg(st.c(|c| c.raised))
+        .hover(|d| d.bg(st.raised_hover()))
+        .text_size(px(12.5))
+        .text_color(st.c(|c| c.text))
+        .child(
+            svg()
+                .path(icon(icon_name))
+                .size(px(13.0))
+                .text_color(st.c(|c| c.muted)),
+        )
+        .child(label)
 }
 
 /// While the answer is on its way: grey bars in the shape of the text to

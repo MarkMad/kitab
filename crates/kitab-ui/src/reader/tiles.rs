@@ -60,6 +60,18 @@ impl Tiles {
         }
     }
 
+    /// Let go of every tile (a tab hidden or closed): their GPU textures go
+    /// with the next [`Tiles::take_evicted`]. The soft picture under them
+    /// stays, and the tiles are drawn again when the page is seen again.
+    pub(super) fn clear(&mut self) {
+        self.order.clear();
+        self.pending.clear();
+        self.seen.clear();
+        self.painted.borrow_mut().clear();
+        self.evicted
+            .extend(self.map.drain().map(|(_, image)| image));
+    }
+
     /// Tiles let go of since the last call (their GPU textures can go).
     pub(super) fn take_evicted(&mut self) -> Vec<Arc<RenderImage>> {
         std::mem::take(&mut self.evicted)
@@ -280,5 +292,27 @@ mod tests {
         assert!(deep);
         let pixels = (8000.0 * s / 10.0) * (8000.0 * s / 10.0);
         assert!((pixels - super::STAND_IN_PIXELS).abs() / super::STAND_IN_PIXELS < 0.01);
+    }
+
+    #[test]
+    fn clearing_lets_every_tile_go_to_the_gpu_release_list() {
+        use super::*;
+        let mut tiles = Tiles::default();
+        for i in 0..3 {
+            let buffer = image::RgbaImage::new(1, 1);
+            let key = TileKey {
+                page: 0,
+                scale_key: 1,
+                rotation: 0,
+                generation: 0,
+                tx: i,
+                ty: 0,
+            };
+            tiles.insert(key, Arc::new(RenderImage::new([image::Frame::new(buffer)])));
+        }
+        tiles.clear();
+        assert!(tiles.map.is_empty() && tiles.order.is_empty());
+        assert_eq!(tiles.take_evicted().len(), 3);
+        assert!(tiles.take_evicted().is_empty());
     }
 }
