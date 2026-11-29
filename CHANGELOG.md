@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.1] - 2026-11-30
+
 ### Changed
 - Scrolling with the contents list open is much lighter: the list draws only the entries in view, and is built again only when the highlighted entry changes, not on every page. Scrolling a large Markdown file or a long book with the sidebar open takes about half the CPU it did.
 - **Link previews** open once Ctrl (Cmd on a Mac) has been held over a link for a moment, so Ctrl+C, Ctrl+F or Ctrl+wheel over a link no longer opens a card, and pointing at a link no longer takes focus from the find field.
