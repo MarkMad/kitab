@@ -85,7 +85,7 @@ pub const FILE_TYPES: &[FileType] = &[
         description: "Comic book archive",
         icon_id: 106,
         mime: "application/vnd.comicbook+zip",
-        uti: "dev.t21.kitab.cbz",
+        uti: "cx.c3.cbz-archive",
         claim_default: true,
     },
     FileType {
@@ -94,7 +94,7 @@ pub const FILE_TYPES: &[FileType] = &[
         description: "Comic book archive (RAR)",
         icon_id: 109,
         mime: "application/vnd.comicbook-rar",
-        uti: "dev.t21.kitab.cbr",
+        uti: "cx.c3.cbr-archive",
         claim_default: true,
     },
     FileType {
@@ -103,7 +103,7 @@ pub const FILE_TYPES: &[FileType] = &[
         description: "Comic book archive (7z)",
         icon_id: 110,
         mime: "application/x-cb7",
-        uti: "dev.t21.kitab.cb7",
+        uti: "cx.c3.cb7-archive",
         claim_default: true,
     },
     FileType {

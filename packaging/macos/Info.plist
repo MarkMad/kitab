@@ -68,21 +68,21 @@
       <key>CFBundleTypeRole</key><string>Viewer</string>
       <key>CFBundleTypeIconFile</key><string>doc-cbz</string>
       <key>LSHandlerRank</key><string>Alternate</string>
-      <key>LSItemContentTypes</key><array><string>dev.t21.kitab.cbz</string></array>
+      <key>LSItemContentTypes</key><array><string>cx.c3.cbz-archive</string></array>
     </dict>
     <dict>
       <key>CFBundleTypeName</key><string>Comic book archive (RAR)</string>
       <key>CFBundleTypeRole</key><string>Viewer</string>
       <key>CFBundleTypeIconFile</key><string>doc-cbr</string>
       <key>LSHandlerRank</key><string>Alternate</string>
-      <key>LSItemContentTypes</key><array><string>dev.t21.kitab.cbr</string></array>
+      <key>LSItemContentTypes</key><array><string>cx.c3.cbr-archive</string></array>
     </dict>
     <dict>
       <key>CFBundleTypeName</key><string>Comic book archive (7z)</string>
       <key>CFBundleTypeRole</key><string>Viewer</string>
       <key>CFBundleTypeIconFile</key><string>doc-cb7</string>
       <key>LSHandlerRank</key><string>Alternate</string>
-      <key>LSItemContentTypes</key><array><string>dev.t21.kitab.cb7</string></array>
+      <key>LSItemContentTypes</key><array><string>cx.c3.cb7-archive</string></array>
     </dict>
     <dict>
       <key>CFBundleTypeName</key><string>DjVu document</string>
@@ -107,7 +107,10 @@
     </dict>
   </array>
   <!-- macOS has no system UTI for Markdown, MOBI, FB2, comics, DjVu or XPS: declare them.
-       EPUB (org.idpf.epub-container) and plain text are system types. -->
+       EPUB (org.idpf.epub-container) and plain text are system types.
+       Comics use the identifiers other comic readers (Simple Comic and others) export,
+       cx.c3.cbz-archive and so on, not Kitab's own: a second identifier for .cbz took
+       the extension from them and Finder lost their cover thumbnails (GitHub #34). -->
   <key>UTImportedTypeDeclarations</key>
   <array>
     <dict>
@@ -147,7 +150,7 @@
       </dict>
     </dict>
     <dict>
-      <key>UTTypeIdentifier</key><string>dev.t21.kitab.cbz</string>
+      <key>UTTypeIdentifier</key><string>cx.c3.cbz-archive</string>
       <key>UTTypeDescription</key><string>Comic book archive</string>
       <key>UTTypeConformsTo</key><array><string>public.zip-archive</string></array>
       <key>UTTypeIconFile</key><string>doc-cbz</string>
@@ -159,7 +162,7 @@
       </dict>
     </dict>
     <dict>
-      <key>UTTypeIdentifier</key><string>dev.t21.kitab.cbr</string>
+      <key>UTTypeIdentifier</key><string>cx.c3.cbr-archive</string>
       <key>UTTypeDescription</key><string>Comic book archive (RAR)</string>
       <key>UTTypeConformsTo</key><array><string>public.data</string></array>
       <key>UTTypeIconFile</key><string>doc-cbr</string>
@@ -171,7 +174,7 @@
       </dict>
     </dict>
     <dict>
-      <key>UTTypeIdentifier</key><string>dev.t21.kitab.cb7</string>
+      <key>UTTypeIdentifier</key><string>cx.c3.cb7-archive</string>
       <key>UTTypeDescription</key><string>Comic book archive (7z)</string>
       <key>UTTypeConformsTo</key><array><string>public.data</string></array>
       <key>UTTypeIconFile</key><string>doc-cb7</string>
