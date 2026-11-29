@@ -50,13 +50,20 @@ impl Reader {
     /// Pages let go of since the last call: the caller frees their GPU
     /// memory (`Window::drop_image`), which a hidden tab can't do itself.
     pub fn take_released(&mut self) -> Vec<Arc<RenderImage>> {
-        self.cache.take_evicted()
+        let mut out = self.cache.take_evicted();
+        out.append(&mut self.preview_released);
+        out
     }
 
     /// Every rendered page, for a tab that is closing.
     pub fn release_all(&mut self) -> Vec<Arc<RenderImage>> {
         self.cache.clear();
-        self.cache.take_evicted()
+        let mut out = self.cache.take_evicted();
+        if let Some(image) = self.link_preview.take().and_then(|p| p.image) {
+            out.push(image);
+        }
+        out.append(&mut self.preview_released);
+        out
     }
 
     /// The renderings on screen when the tab was last drawn: for each page in

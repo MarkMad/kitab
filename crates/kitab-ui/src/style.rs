@@ -75,6 +75,16 @@ pub struct Style {
     pub md_face: crate::settings::MdFace,
     pub md_font: String,
     pub md_custom: bool,
+    /// Settings › Reading › Private reading.
+    pub private: bool,
+    /// Settings › Reading › Link previews.
+    pub link_preview: bool,
+    /// Settings › Reading › Look up.
+    pub lookup: bool,
+    /// Shared, so copying the style (every page, every frame) doesn't copy it.
+    pub lookup_sites: std::sync::Arc<Vec<String>>,
+    pub lookup_in_kitab: bool,
+    pub lookup_lang: String,
     /// Markdown text size in percent (Settings › Reading).
     pub md_text: u16,
     pub open_zoom: crate::settings::OpenZoom,
@@ -207,6 +217,12 @@ impl Style {
             md_face: s.md_face,
             md_font: s.md_font.clone(),
             md_custom: s.md_custom,
+            private: s.private,
+            link_preview: s.link_preview,
+            lookup: s.lookup,
+            lookup_sites: std::sync::Arc::new(s.lookup_sites.clone()),
+            lookup_in_kitab: s.lookup_in_kitab,
+            lookup_lang: s.lookup_lang.clone(),
             md_text: s.md_text,
             open_zoom: s.open_zoom,
             new_tab: s.new_tab,
@@ -307,6 +323,12 @@ impl Style {
             md_face: self.md_face,
             md_font: self.md_font.clone(),
             md_custom: self.md_custom,
+            private: self.private,
+            link_preview: self.link_preview,
+            lookup: self.lookup,
+            lookup_sites: (*self.lookup_sites).clone(),
+            lookup_in_kitab: self.lookup_in_kitab,
+            lookup_lang: self.lookup_lang.clone(),
             md_text: self.md_text,
             open_zoom: self.open_zoom,
             new_tab: self.new_tab,

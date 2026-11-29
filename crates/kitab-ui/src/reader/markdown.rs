@@ -401,9 +401,24 @@ impl Reader {
         let last = ix + 1 == md.doc.blocks.len();
         // Read aloud: the block being read is shaded, with a rule beside it.
         let reading = self.speech_block() == Some(ix);
+        // Editing: the block with the caret's line is shaded, as the editor
+        // shades the line, a little wider than the text.
+        let caret = !reading && self.caret_block() == Some(ix);
         let column = div()
             .w_full()
             .max_w(px(COLUMN * scale.max(0.5)))
+            .when(caret, |d| {
+                d.relative().child(
+                    div()
+                        .absolute()
+                        .top(px(-2.0))
+                        .bottom(px(-2.0))
+                        .left(px(-10.0))
+                        .right(px(-10.0))
+                        .rounded(px(4.0))
+                        .bg(st.c(|c| c.hover).opacity(0.6)),
+                )
+            })
             .when(reading, |d| {
                 d.bg(st.c(|c| c.accent).opacity(0.10))
                     .border_l_2()
@@ -426,9 +441,13 @@ impl Reader {
             })
             .on_mouse_down(
                 gpui::MouseButton::Left,
-                cx.listener(|r, e: &gpui::MouseDownEvent, window, cx| {
+                cx.listener(move |r, e: &gpui::MouseDownEvent, window, cx| {
                     // Keys (Ctrl+C, Ctrl+D, …) go to this tab after a click.
                     window.focus(&r.focus);
+                    // Editing: the source's caret comes to this block (#37).
+                    if r.is_editing() {
+                        r.caret_to_block(ix, cx);
+                    }
                     r.md_select_down(e, cx)
                 }),
             )
@@ -1747,6 +1766,9 @@ impl Reader {
         }
         md.doc = Arc::new(doc);
         md.block_lines = lines;
+        if let Some(edit) = md.edit.as_ref() {
+            edit.preview_changed();
+        }
         self.list.reset(count);
         self.list.scroll_to(ListOffset {
             item_ix: top.item_ix.min(count - 1),

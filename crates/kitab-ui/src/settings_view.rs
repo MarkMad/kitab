@@ -769,6 +769,31 @@ fn reading(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
         .flex_col()
         .gap(px(28.0))
         .child(group(
+            "Private reading",
+            Some("Read without Kitab remembering: no tabs reopened, nothing added to Recent or the library, no reading positions or time saved. Off until you turn it on; Kitab explains it first."),
+            well_row(
+                "Don't remember what I open",
+                if st.private {
+                    "On: Kitab starts on Home and keeps no history of the files you open."
+                } else {
+                    ""
+                },
+                {
+                    let ws = ws.clone();
+                    switch(
+                        "private-reading",
+                        st.private,
+                        st,
+                        Box::new(move |window, cx| {
+                            let _ = ws.update(cx, |ws, cx| ws.toggle_private(window, cx));
+                        }),
+                    )
+                },
+                st,
+            ),
+            st,
+        ))
+        .child(group(
             "Page navigator",
             Some("Click the page number in any style, or press Ctrl+G, to type a page."),
             nav_cards,
@@ -1027,12 +1052,126 @@ fn reading(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
             st,
         ))
         .child(group(
+            "Link previews",
+            Some("Hold Ctrl (Cmd on a Mac) and point at a link to another place in a PDF, or Ctrl+click or right-click it, such as a reference, a figure or a table, to see that part of the page in a small card, with Go there. Off: a click always follows the link, and right-click shows the page menu."),
+            well_row(
+                "Preview where links go",
+                "",
+                switch(
+                    "link-preview",
+                    st.link_preview,
+                    st,
+                    change(ws, |s: &mut Style| s.link_preview = !s.link_preview),
+                ),
+                st,
+            ),
+            st,
+        ))
+        .child(group(
+            "Look up",
+            Some("Select text, then right-click it to look it up on these sites, in your browser, or Wikipedia and Wiktionary in a card inside Kitab when that is on. Nothing is sent until you choose one."),
+            lookup_rows(ws, st),
+            st,
+        ))
+        .child(group(
             "Focus mode",
             Some("F11 hides these for distraction-free reading. Point at the top edge for the window buttons and a way back."),
             minimal_rows(ws, st),
             st,
         ))
         .into_any_element()
+}
+
+/// Settings › Reading › Look up: on or off, the sites, and the language.
+fn lookup_rows(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
+    use crate::lookup::Site;
+    let mut col = div().flex().flex_col().gap(px(8.0)).child(well_row(
+        "Look up in the right-click menu",
+        "",
+        switch(
+            "lookup-on",
+            st.lookup,
+            st,
+            change(ws, |s: &mut Style| s.lookup = !s.lookup),
+        ),
+        st,
+    ));
+    if !st.lookup {
+        return col.into_any_element();
+    }
+    col = col.child(well_row(
+        "Show Wikipedia and Wiktionary inside Kitab",
+        "A card beside the page, without opening the browser. Kitab asks Wikipedia or Wiktionary for the selected text when you choose it. Off: they open in the browser like the others.",
+        switch(
+            "lookup-in-kitab",
+            st.lookup_in_kitab,
+            st,
+            change(ws, |s: &mut Style| s.lookup_in_kitab = !s.lookup_in_kitab),
+        ),
+        st,
+    ));
+    for (ix, site) in Site::ALL.into_iter().enumerate() {
+        let on = st.lookup_sites.iter().any(|id| id == site.id());
+        col = col.child(logo_row(
+            site.logo(),
+            site.label(),
+            switch(
+                ("lookup-site", ix),
+                on,
+                st,
+                change(ws, move |s: &mut Style| {
+                    let sites = std::sync::Arc::make_mut(&mut s.lookup_sites);
+                    if sites.iter().any(|id| id == site.id()) {
+                        sites.retain(|id| id != site.id());
+                    } else {
+                        sites.push(site.id().to_string());
+                    }
+                }),
+            ),
+            st,
+        ));
+    }
+    let ws2 = ws.clone();
+    let picker = crate::kbd::stop_solid(div().id("lookup-lang"), st)
+        .h(st.px(|m| m.control_height))
+        .max_w(px(260.0))
+        .px(px(12.0))
+        .flex()
+        .items_center()
+        .gap(px(6.0))
+        .rounded(st.px(|m| m.control_radius))
+        .bg(st.c(|c| c.raised))
+        .shadow(st.well())
+        .border_1()
+        .border_color(st.c(|c| c.line))
+        .cursor_pointer()
+        .text_size(st.px(|m| m.ui_text))
+        .text_color(st.c(|c| c.text))
+        .hover(|d| d.bg(st.raised_hover()))
+        .child(
+            div()
+                .truncate()
+                .child(crate::lookup::language_label(&st.lookup_lang)),
+        )
+        .child(
+            svg()
+                .path(icon("chevron-down"))
+                .size(px(12.0))
+                .flex_none()
+                .text_color(st.c(|c| c.muted)),
+        )
+        .on_click(move |e: &gpui::ClickEvent, window, cx| {
+            let at = e.position();
+            let _ = ws2.update(cx, |ws, cx| ws.lookup_language_menu(at, window, cx));
+        })
+        .into_any_element();
+    col.child(well_row(
+        "Language",
+        "Wikipedia and Wiktionary in this language, and translations into it.",
+        picker,
+        st,
+    ))
+    .into_any_element()
 }
 
 fn minimal_rows(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
@@ -1424,6 +1563,32 @@ fn choice_card(
 
 fn well_row(title: &str, body: &str, control: AnyElement, st: &Style) -> AnyElement {
     icon_row(None, title, body, control, st)
+}
+
+/// A well row with a site's logo before its title (Look up).
+fn logo_row(l: crate::menu::Logo, title: &str, control: AnyElement, st: &Style) -> AnyElement {
+    div()
+        .relative()
+        .children(found_marker(title, 0.0, 12.0, st))
+        .flex()
+        .items_center()
+        .gap(px(12.0))
+        .px(px(14.0))
+        .py(px(12.0))
+        .rounded(px(12.0))
+        .bg(st.c(|c| c.panel))
+        .shadow(st.well())
+        .child(crate::menu::logo(l, 18.0, st))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(st.px(|m| m.ui_text))
+                .text_color(st.c(|c| c.text))
+                .child(title.to_string()),
+        )
+        .child(control)
+        .into_any_element()
 }
 
 /// A well row with a muted 18 px icon before its title.
@@ -2014,7 +2179,7 @@ fn read_aloud_rows(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
         .into_any_element()
 }
 
-fn switch(id: &'static str, on: bool, st: &Style, on_click: Click) -> AnyElement {
+fn switch(id: impl Into<gpui::ElementId>, on: bool, st: &Style, on_click: Click) -> AnyElement {
     crate::kbd::stop_solid(div().id(id), st)
         .w(px(36.0))
         .h(px(20.0))

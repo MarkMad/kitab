@@ -33,6 +33,7 @@ mod arrange_ui;
 mod combine;
 mod home_ui;
 mod library_ui;
+mod lookup_card;
 mod menu_bar;
 mod next_book;
 pub(crate) use menu_bar::init_native as init_native_menu;
@@ -101,6 +102,8 @@ pub struct Workspace {
     /// The open menu (⋯ or a right click), and one fading out.
     menu: Option<OpenMenu>,
     menu_closing: Option<OpenMenu>,
+    /// Look up's Wikipedia or Wiktionary card, and what it has fetched.
+    card: lookup_card::Card,
     menu_serial: u64,
     /// The Settings modal, and one fading out.
     settings: Option<Section>,
@@ -300,6 +303,7 @@ impl Workspace {
             subs: Vec::new(),
             menu: None,
             menu_closing: None,
+            card: Default::default(),
             menu_serial: 0,
             settings: None,
             settings_closing: None,
@@ -411,7 +415,13 @@ impl Workspace {
         // Start-up mode (Settings › General, PLAN.md §4). Files Kitab was
         // started with join the previous tabs instead of replacing them: the
         // session they'd otherwise overwrite is the user's open books.
-        match (Style::get(cx).startup, files.is_empty()) {
+        // Private reading: a clean slate, whatever the start-up mode says.
+        let startup = if Style::get(cx).private {
+            crate::settings::Startup::Home
+        } else {
+            Style::get(cx).startup
+        };
+        match (startup, files.is_empty()) {
             (crate::settings::Startup::Restore, _) => {
                 this.restore_session(files, false, window, cx)
             }
@@ -4183,6 +4193,7 @@ impl Workspace {
             (r.voice.clone(), r.rate, r.pitch)
         };
         f(cx.global_mut::<Style>());
+        crate::library::set_private(Style::get(cx).private);
         // A new voice, speed or tone while a document reads: heard at once
         // (the sentence being read starts again with it).
         let voice_now = {
@@ -4784,6 +4795,8 @@ impl Workspace {
             self.close_save_page(window, cx);
         } else if self.menu.is_some() {
             self.close_menu(window, cx);
+        } else if self.card.is_open() {
+            self.close_lookup(window, cx);
         } else {
             self.close_settings(window, cx);
         }
@@ -5334,6 +5347,37 @@ impl Workspace {
                     });
                 }
             }
+            // Look up: each site turned on in Settings opens in the browser
+            // with the selection. Not where the document forbids copying.
+            let st = Style::get(cx);
+            let sites = crate::lookup::enabled(&st.lookup_sites);
+            if st.lookup && may_copy && !sites.is_empty() {
+                let lang = crate::lookup::language(&st.lookup_lang);
+                items.push(MenuItem::Separator);
+                items.push(MenuItem::Heading("Look up".into()));
+                let in_kitab = st.lookup_in_kitab;
+                for site in sites {
+                    let ws = cx.weak_entity();
+                    items.push(
+                        MenuItem::new(site.label(), {
+                            let reader = reader.clone();
+                            move |window: &mut Window, cx: &mut App| {
+                                let Some(text) = reader.read(cx).selection_text() else {
+                                    return;
+                                };
+                                if in_kitab && site.in_kitab() {
+                                    let _ = ws.update(cx, |ws, cx| {
+                                        ws.open_lookup(site, text, lang, at, window, cx)
+                                    });
+                                } else {
+                                    cx.open_url(&site.url(&text, lang));
+                                }
+                            }
+                        })
+                        .logo(site.logo()),
+                    );
+                }
+            }
             self.open_menu(at, false, 300.0, items, window, cx);
             return;
         }
@@ -5689,6 +5733,31 @@ impl Workspace {
                 MenuItem::new(lang.name, self.on_ws(cx, pick(lang.code)))
                     .checked(current == lang.code),
             );
+        }
+        self.open_menu(at, false, 240.0, items, window, cx);
+    }
+
+    /// Settings › Reading › Look up › Language: the computer's own, then
+    /// every language the sites are offered in.
+    pub(crate) fn lookup_language_menu(
+        &mut self,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let current = Style::get(cx).lookup_lang.clone();
+        let pick = |code: &'static str| {
+            move |ws: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+                ws.change_style(&move |s: &mut Style| s.lookup_lang = code.to_string(), cx)
+            }
+        };
+        let mut items = vec![
+            MenuItem::new(crate::lookup::language_label(""), self.on_ws(cx, pick("")))
+                .checked(current.is_empty()),
+            MenuItem::Separator,
+        ];
+        for (code, name) in crate::lookup::LANGUAGES {
+            items.push(MenuItem::new(*name, self.on_ws(cx, pick(code))).checked(current == *code));
         }
         self.open_menu(at, false, 240.0, items, window, cx);
     }
@@ -6507,6 +6576,7 @@ impl Workspace {
             }
             out.push(layer.child(positioned).into_any_element());
         }
+        out.extend(self.lookup_card(st, window, cx));
         // Above Settings: About's View update opens it from there.
         out.extend(self.update_dialog(st, cx));
         out.extend(toast);

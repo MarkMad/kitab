@@ -14,6 +14,7 @@ pub mod icons;
 pub mod kbd;
 pub mod keymap;
 pub mod library;
+pub mod lookup;
 pub mod menu;
 pub mod motion;
 pub mod palette;
@@ -260,6 +261,10 @@ pub fn open_main_window(
     gpui::kitab_set_ui_scale(f32::from(settings.ui_scale) / 100.0);
     // The interface's language, before anything is drawn.
     i18n::set_language(&settings.language);
+    // Private reading (Settings › Reading): the window's library writes no
+    // history while it's on.
+    library::set_private(settings.private);
+    let library: Arc<dyn Library> = Arc::new(library::Private(library));
     cx.set_global(Style::from_settings(theme, &settings));
     cx.set_global(shell::SettingsSink(save_settings));
     actions::bind_default_keys(cx);

@@ -23,6 +23,7 @@ pub use marks_list::{MarkRow, MarkSource};
 mod geom;
 mod info;
 mod layer;
+mod link_preview;
 mod live;
 mod markdown;
 mod marks_list;
@@ -364,6 +365,15 @@ pub struct Reader {
     watched: bool,
     /// A footnote shown beside its mark.
     note: Option<footnote::NotePop>,
+    /// A right-clicked link's destination, shown without going (#36).
+    link_preview: Option<link_preview::LinkPreview>,
+    /// Back, floating for a while after a link jumped away.
+    back_hint: Option<link_preview::BackHint>,
+    preview_serial: u64,
+    /// Previews' pictures let go of: their GPU memory is freed next frame.
+    preview_released: Vec<Arc<RenderImage>>,
+    /// The link under the pointer (page, link), for Ctrl+hover.
+    hover_link: Option<(usize, kitab_core::Link)>,
     /// Bumped to end a live-reload loop.
     watch_gen: u64,
     /// Out of sight (another tab shows): it keeps only what it showed, and
@@ -518,6 +528,11 @@ impl Reader {
             present_pending: false,
             watched: false,
             note: None,
+            link_preview: None,
+            back_hint: None,
+            preview_serial: 0,
+            preview_released: Vec::new(),
+            hover_link: None,
             watch_gen: 0,
             parked: false,
             shrinking: false,
@@ -1389,6 +1404,7 @@ impl Reader {
     }
 
     pub fn history(&mut self, back: bool, cx: &mut Context<Self>) {
+        self.back_hint = None;
         let here = self.current_page();
         let (from, to) = if back {
             (&mut self.back, &mut self.forward)
@@ -2627,6 +2643,9 @@ impl Reader {
         for image in self.cache.take_evicted() {
             let _ = window.drop_image(image);
         }
+        for image in self.preview_released.drain(..) {
+            let _ = window.drop_image(image);
+        }
         if self.present.is_some() {
             self.glide = None;
             return self.present_view(window, cx);
@@ -2784,11 +2803,12 @@ impl Reader {
             .on_action(cx.listener(|r, _: &ToggleEdit, window, cx| r.toggle_edit(window, cx)))
             .on_action(cx.listener(|r, _: &Copy, _, cx| r.copy_selection(cx)))
             .on_action(cx.listener(|r, _: &ClearSelection, _, cx| {
-                // Esc closes a footnote, then puts the pen down, then clears
-                // the selection, then stops reading aloud; with nothing left
-                // here it goes on to the window (which leaves Focus mode).
+                // Esc closes a link's preview or a footnote, then puts the pen
+                // down, then clears the selection, then stops reading aloud;
+                // with nothing left here it goes on to the window (which
+                // leaves Focus mode).
                 let selected = r.select.range().is_some() || r.md_sel.range().is_some();
-                if r.close_note(cx) {
+                if r.close_link_preview(cx) || r.close_note(cx) {
                 } else if r.markup.open {
                     r.toggle_markup(cx)
                 } else if selected {
@@ -2826,6 +2846,29 @@ impl Reader {
             }))
             .on_action(cx.listener(|r, _: &FindNext, window, cx| r.find_step(true, window, cx)))
             .on_action(cx.listener(|r, _: &FindPrev, window, cx| r.find_step(false, window, cx)))
+            // Ctrl (Cmd) pressed while pointing at a link: its card.
+            .on_modifiers_changed(
+                cx.listener(|r, e: &gpui::ModifiersChangedEvent, window, cx| {
+                    if !layer::peek_held(&e.modifiers) || !Style::get(cx).link_preview {
+                        return;
+                    }
+                    let Some((ix, link)) = r.hover_link.clone() else {
+                        return;
+                    };
+                    if matches!(link.target, kitab_core::LinkTarget::Page { .. })
+                        && !r.previewing(ix, link.rect)
+                    {
+                        r.close_note(cx);
+                        r.preview_link(
+                            &link,
+                            ix,
+                            window.mouse_position(),
+                            window.scale_factor(),
+                            cx,
+                        );
+                    }
+                }),
+            )
             .on_action(cx.listener(|r, _: &HistoryBack, _, cx| r.history(true, cx)))
             .on_action(cx.listener(|r, _: &HistoryForward, _, cx| r.history(false, cx)))
             .on_mouse_down(
@@ -3147,6 +3190,8 @@ impl Reader {
             .children(self.markup_bar(&st, window, cx))
             .children(self.writer(&st, cx))
             .children(self.note_view(&st, cx))
+            .children(self.link_preview_view(&st, cx))
+            .children(self.back_hint_view(&st, cx))
             .into_any_element()
     }
 }

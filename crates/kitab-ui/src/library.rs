@@ -263,6 +263,172 @@ pub trait Library: Send + Sync + 'static {
     }
 }
 
+/// Settings › Reading › Private reading: while it's on, Kitab writes no
+/// history. Read by [`Private`] on every call, so turning it on or off
+/// applies at once, without reopening anything.
+static PRIVATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_private(on: bool) {
+    PRIVATE.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn private() -> bool {
+    PRIVATE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The library as the window sees it: every call goes to the real one,
+/// except, during Private reading, the ones that would remember what was
+/// read: opening (Recent, the library), reading positions, the tabs,
+/// reading time, the search index, and new bookmarks and marks (those stay
+/// on screen until the file closes). What's already there still shows, and
+/// anything the user removes is removed.
+pub struct Private(pub std::sync::Arc<dyn Library>);
+
+impl Library for Private {
+    fn opened(&self, path: &Path, info: &DocInfo) -> Option<ReadingState> {
+        if private() {
+            return None;
+        }
+        self.0.opened(path, info)
+    }
+    fn save_state(&self, path: &Path, state: ReadingState) {
+        if !private() {
+            self.0.save_state(path, state);
+        }
+    }
+    fn recent(&self, limit: usize) -> Vec<RecentItem> {
+        self.0.recent(limit)
+    }
+    fn save_session(&self, tabs: Vec<SessionTab>) {
+        if !private() {
+            self.0.save_session(tabs);
+        }
+    }
+    fn end_session(&self) {
+        self.0.end_session();
+    }
+    fn library_size(&self) -> usize {
+        self.0.library_size()
+    }
+    fn problem(&self) -> Option<String> {
+        self.0.problem()
+    }
+    fn save_on_quit(&self, states: Vec<(PathBuf, ReadingState)>, tabs: Option<Vec<SessionTab>>) {
+        if !private() {
+            self.0.save_on_quit(states, tabs);
+        }
+    }
+    fn last_session(&self) -> Vec<SessionTab> {
+        self.0.last_session()
+    }
+    fn marks(&self, path: &Path) -> Vec<(i64, kitab_core::Mark)> {
+        self.0.marks(path)
+    }
+    fn add_mark(&self, path: &Path, mark: kitab_core::Mark) -> Option<i64> {
+        if private() {
+            return None;
+        }
+        self.0.add_mark(path, mark)
+    }
+    fn delete_mark(&self, id: i64) {
+        self.0.delete_mark(id);
+    }
+    fn clear_marks(&self, path: &Path) {
+        self.0.clear_marks(path);
+    }
+    fn bookmarks(&self, path: &Path) -> Vec<(i64, u32, String)> {
+        self.0.bookmarks(path)
+    }
+    fn add_bookmark(&self, path: &Path, page: u32, title: &str) -> Option<i64> {
+        if private() {
+            return None;
+        }
+        self.0.add_bookmark(path, page, title)
+    }
+    fn remove_bookmark(&self, id: i64) {
+        self.0.remove_bookmark(id);
+    }
+    fn clear_history(&self) -> bool {
+        self.0.clear_history()
+    }
+    fn optimize(&self) -> Option<(u64, u64)> {
+        self.0.optimize()
+    }
+    fn size_bytes(&self) -> Option<u64> {
+        self.0.size_bytes()
+    }
+    fn needs_text(&self, path: &Path, mtime: i64) -> bool {
+        !private() && self.0.needs_text(path, mtime)
+    }
+    fn index_text(&self, path: &Path, mtime: i64, pages: Vec<String>) {
+        if !private() {
+            self.0.index_text(path, mtime, pages);
+        }
+    }
+    fn search(&self, query: &str, limit: usize) -> Vec<LibraryHit> {
+        self.0.search(query, limit)
+    }
+    fn add_reading(&self, path: &Path, day: &str, seconds: i64) {
+        if !private() {
+            self.0.add_reading(path, day, seconds);
+        }
+    }
+    fn reading_stats(&self, today: &str) -> Option<StatsView> {
+        self.0.reading_stats(today)
+    }
+    fn cover(&self, path: &Path, size: u32) -> Option<Vec<u8>> {
+        self.0.cover(path, size)
+    }
+    fn shelf(&self, kind: ShelfKind) -> Vec<RecentItem> {
+        self.0.shelf(kind)
+    }
+    fn collections(&self) -> Vec<CollectionInfo> {
+        self.0.collections()
+    }
+    fn create_collection(&self, name: &str) -> Option<i64> {
+        self.0.create_collection(name)
+    }
+    fn rename_collection(&self, id: i64, name: &str) {
+        self.0.rename_collection(id, name);
+    }
+    fn delete_collection(&self, id: i64) {
+        self.0.delete_collection(id);
+    }
+    fn set_in_collection(&self, id: i64, path: &Path, inside: bool) {
+        self.0.set_in_collection(id, path, inside);
+    }
+    fn forget(&self, path: &Path) -> bool {
+        self.0.forget(path)
+    }
+    fn relocate(&self, from: &Path, to: &Path) -> bool {
+        self.0.relocate(from, to)
+    }
+    fn doc_flags(&self, path: &Path) -> Option<(bool, Vec<i64>)> {
+        self.0.doc_flags(path)
+    }
+    fn set_favourite(&self, path: &Path, favourite: bool) {
+        self.0.set_favourite(path, favourite);
+    }
+    fn set_finished(&self, path: &Path, finished: bool) {
+        self.0.set_finished(path, finished);
+    }
+    fn watched_folders(&self) -> Vec<PathBuf> {
+        self.0.watched_folders()
+    }
+    fn watch_folder(&self, path: &Path) {
+        self.0.watch_folder(path);
+    }
+    fn unwatch_folder(&self, path: &Path) -> usize {
+        self.0.unwatch_folder(path)
+    }
+    fn scan_watched(&self) -> u32 {
+        self.0.scan_watched()
+    }
+    fn collect_folder(&self, dir: &Path, id: i64) -> usize {
+        self.0.collect_folder(dir, id)
+    }
+}
+
 /// A library that remembers nothing (tests, or when the data folder can't be opened).
 pub struct NoLibrary;
 

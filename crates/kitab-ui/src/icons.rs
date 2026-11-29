@@ -387,6 +387,39 @@ const ICONS: &[(&str, &[u8])] = &[
         "icons/print.svg",
         include_bytes!("../../../assets/icons/print.svg"),
     ),
+    // Look up's sites (assets/icons/brand/README.md).
+    (
+        "icons/brand/google.svg",
+        include_bytes!("../../../assets/icons/brand/google.svg"),
+    ),
+    (
+        "icons/brand/wikipedia.svg",
+        include_bytes!("../../../assets/icons/brand/wikipedia.svg"),
+    ),
+    (
+        "icons/brand/wiktionary.svg",
+        include_bytes!("../../../assets/icons/brand/wiktionary.svg"),
+    ),
+    (
+        "icons/brand/duckduckgo.svg",
+        include_bytes!("../../../assets/icons/brand/duckduckgo.svg"),
+    ),
+    (
+        "icons/brand/bing.svg",
+        include_bytes!("../../../assets/icons/brand/bing.svg"),
+    ),
+    (
+        "icons/brand/google-translate.svg",
+        include_bytes!("../../../assets/icons/brand/google-translate.svg"),
+    ),
+    (
+        "icons/brand/github.svg",
+        include_bytes!("../../../assets/icons/brand/github.svg"),
+    ),
+    (
+        "icons/brand/deepl.svg",
+        include_bytes!("../../../assets/icons/brand/deepl.svg"),
+    ),
 ];
 
 pub struct Assets;

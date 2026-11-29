@@ -15,8 +15,8 @@ use crate::style::Style;
 use crate::tooltip::Tip;
 use gpui::{
     AnyElement, App, AppContext, Bounds, Context, ElementInputHandler, EntityInputHandler,
-    FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, ParentElement, Pixels, Point, ScrollStrategy, SharedString,
+    FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, ListOffset, MouseButton,
+    MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point, ScrollStrategy, SharedString,
     StatefulInteractiveElement, Styled, TextRun, UTF16Selection, UniformListScrollHandle, Window,
     canvas, div, point, prelude::FluentBuilder, px, size, svg, uniform_list,
 };
@@ -54,6 +54,35 @@ pub(super) struct Editor {
     widest: Cell<Option<(u64, usize)>>,
     /// A scroll bar thumb being dragged.
     bar_drag: Option<BarDrag>,
+    /// Where the source and the preview were after they were last put level
+    /// (`sync_panes`). None: note where they are next frame, without moving
+    /// either (the editor just opened, or the preview was re-parsed).
+    synced: Cell<Option<Synced>>,
+}
+
+/// The two panes' places after a sync, to tell next frame which one moved.
+#[derive(Clone, Copy)]
+struct Synced {
+    /// The source's scroll, in pixels from the top.
+    editor: f32,
+    /// The preview's top block and how far into it, in pixels.
+    block: usize,
+    offset: f32,
+    /// What to do next frame when neither pane moved.
+    next: Next,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Next {
+    /// Nothing: wait for a scroll.
+    Watch,
+    /// The preview went to a block it hadn't measured, so only to its
+    /// top: place it again now that it's drawn.
+    Again,
+    /// The preview was just moved: note where it settled (the list tidies
+    /// an offset past a block's end into the next block) without letting
+    /// that move the source back.
+    Settle,
 }
 
 /// Dragging one of the editor's scroll bars: which one, and where on the
@@ -82,7 +111,14 @@ impl Editor {
             hmax: Rc::new(Cell::new(0.0)),
             widest: Cell::new(None),
             bar_drag: None,
+            synced: Cell::new(None),
         }
+    }
+
+    /// The preview re-parsed: its blocks changed under it, which mustn't
+    /// scroll the source.
+    pub(super) fn preview_changed(&self) {
+        self.synced.set(None);
     }
 
     /// The text column's width on screen: the editor less the line numbers,
@@ -186,6 +222,88 @@ impl Editor {
     }
 }
 
+/// Where source line `line` (fractional: 2.5 is halfway down the third
+/// line) falls in the preview: the block it belongs to and how far through
+/// that block's lines, 0 to 1. `lines` holds each block's first source line,
+/// in order; `total` is the number of source lines.
+fn block_at_line(lines: &[usize], total: usize, line: f32) -> (usize, f32) {
+    let Some(&first) = lines.first() else {
+        return (0, 0.0);
+    };
+    if line <= first as f32 {
+        return (0, 0.0);
+    }
+    let ix = lines
+        .partition_point(|&l| l as f32 <= line)
+        .saturating_sub(1);
+    let start = lines[ix] as f32;
+    let end = lines
+        .get(ix + 1)
+        .copied()
+        .unwrap_or(total.max(lines[ix] + 1)) as f32;
+    let frac = if end > start {
+        ((line - start) / (end - start)).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (ix, frac)
+}
+
+/// The other way: the source line `frac` (0 to 1) of the way through block
+/// `ix`'s lines.
+fn line_at_block(lines: &[usize], total: usize, ix: usize, frac: f32) -> f32 {
+    let Some(&start) = lines.get(ix) else {
+        return lines.last().copied().unwrap_or(0) as f32;
+    };
+    let end = lines.get(ix + 1).copied().unwrap_or(total.max(start + 1));
+    start as f32 + end.saturating_sub(start) as f32 * frac.clamp(0.0, 1.0)
+}
+
+/// The block the source line `line` belongs to.
+fn block_of_line(lines: &[usize], line: usize) -> usize {
+    lines.partition_point(|&l| l <= line).saturating_sub(1)
+}
+
+#[cfg(test)]
+mod sync_tests {
+    use super::*;
+
+    // Blocks start on lines 0, 4 and 10 of a 20-line file.
+    const LINES: [usize; 3] = [0, 4, 10];
+
+    #[test]
+    fn a_source_line_finds_its_block() {
+        assert_eq!(block_at_line(&LINES, 20, 0.0), (0, 0.0));
+        assert_eq!(block_at_line(&LINES, 20, 2.0), (0, 0.5));
+        assert_eq!(block_at_line(&LINES, 20, 4.0), (1, 0.0));
+        assert_eq!(block_at_line(&LINES, 20, 7.0), (1, 0.5));
+        assert_eq!(block_at_line(&LINES, 20, 15.0), (2, 0.5));
+        assert_eq!(block_at_line(&LINES, 20, 99.0), (2, 1.0));
+        // Text before the first block (front matter) is the first block's top.
+        assert_eq!(block_at_line(&[3, 8], 10, 1.0), (0, 0.0));
+        assert_eq!(block_at_line(&[], 10, 5.0), (0, 0.0));
+    }
+
+    #[test]
+    fn a_block_finds_its_source_line() {
+        assert_eq!(line_at_block(&LINES, 20, 0, 0.5), 2.0);
+        assert_eq!(line_at_block(&LINES, 20, 1, 0.5), 7.0);
+        assert_eq!(line_at_block(&LINES, 20, 2, 1.0), 20.0);
+        assert_eq!(line_at_block(&LINES, 20, 9, 0.0), 10.0);
+        // There and back again.
+        let (ix, frac) = block_at_line(&LINES, 20, 12.5);
+        assert_eq!(line_at_block(&LINES, 20, ix, frac), 12.5);
+    }
+
+    #[test]
+    fn the_caret_line_finds_its_block() {
+        assert_eq!(block_of_line(&LINES, 0), 0);
+        assert_eq!(block_of_line(&LINES, 9), 1);
+        assert_eq!(block_of_line(&LINES, 10), 2);
+        assert_eq!(block_of_line(&LINES, 50), 2);
+    }
+}
+
 thread_local! {
     /// The code font, noted each time the editor draws (Settings can change
     /// it), for measuring lines between draws.
@@ -226,6 +344,11 @@ impl Reader {
             || self.unsaved_fields() > 0
             || self.form.typing.is_some()
             || (self.is_pdf() && !self.markup.deleted.is_empty())
+            // Private reading keeps new marks only on screen: Save writes
+            // them into the PDF, so closing asks.
+            || (self.is_pdf()
+                && crate::library::private()
+                && self.markup.marks.iter().any(|p| p.id.is_none()))
     }
 
     /// Save what the close prompt asked about: the Markdown, or the PDF's
@@ -635,6 +758,117 @@ impl Reader {
         }
     }
 
+    /// Keep the preview level with the source, and the source with the
+    /// preview: whichever scrolled since the last frame leads, and the other
+    /// shows the same place, matched by source line through the blocks'
+    /// first lines. At either end both are at that end. Runs as the tab
+    /// draws, before either list lays out, so both move in the same frame.
+    fn sync_panes(&self, edit: &Editor) {
+        let Some(md) = self.md.as_ref() else { return };
+        let lines = &md.block_lines;
+        let count = md.doc.blocks.len();
+        let (eo, emax, eview) = edit.v_extent();
+        if lines.is_empty() || count == 0 || eview < 1.0 {
+            return;
+        }
+        let total = edit.buf.line_count();
+        let line_h = edit.line_h();
+        let top = self.list.logical_scroll_top();
+        let now = Synced {
+            editor: eo,
+            block: top.item_ix,
+            offset: f32::from(top.offset_in_item),
+            next: Next::Watch,
+        };
+        let Some(last) = edit.synced.get() else {
+            edit.synced.set(Some(now));
+            return;
+        };
+        let editor_moved = (eo - last.editor).abs() > 0.5;
+        let preview_moved = now.block != last.block || (now.offset - last.offset).abs() > 0.5;
+        if editor_moved || last.next == Next::Again {
+            // The source leads.
+            let (block, offset, exact) = if emax > 0.0 && eo >= emax - 0.5 {
+                // At its end: the preview's end too.
+                (count, 0.0, true)
+            } else {
+                let (b, frac) = block_at_line(lines, total, eo / line_h);
+                match self.list.bounds_for_item(b) {
+                    Some(bounds) => (b, frac * f32::from(bounds.size.height), true),
+                    None => (b, 0.0, frac == 0.0),
+                }
+            };
+            self.list.scroll_to(ListOffset {
+                item_ix: block,
+                offset_in_item: px(offset),
+            });
+            edit.synced.set(Some(Synced {
+                editor: eo,
+                block,
+                offset,
+                next: if exact { Next::Settle } else { Next::Again },
+            }));
+        } else if preview_moved && last.next != Next::Settle {
+            // The preview leads.
+            let at_end = {
+                let max = f32::from(self.list.max_offset_for_scrollbar().height);
+                max > 0.0 && -f32::from(self.list.scroll_px_offset_for_scrollbar().y) >= max - 0.5
+            };
+            let to = if at_end {
+                emax
+            } else {
+                let frac = self
+                    .list
+                    .bounds_for_item(now.block)
+                    .map(|b| f32::from(b.size.height))
+                    .filter(|h| *h > 1.0)
+                    .map_or(0.0, |h| now.offset / h);
+                line_at_block(lines, total, now.block, frac) * line_h
+            }
+            .clamp(0.0, emax.max(0.0));
+            let h = edit.scroll.0.borrow().base_handle.clone();
+            h.set_offset(point(h.offset().x, px(-to)));
+            edit.synced.set(Some(Synced { editor: to, ..now }));
+        } else {
+            edit.synced.set(Some(now));
+        }
+    }
+
+    /// A click on block `ix` of the preview: the source's caret goes to the
+    /// block's first line, and the source scrolls it to the middle if it's
+    /// out of view. The preview stays where it was clicked.
+    pub(super) fn caret_to_block(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(md) = self.md.as_mut() else { return };
+        let Some(&line) = md.block_lines.get(ix) else {
+            return;
+        };
+        let Some(edit) = md.edit.as_mut() else { return };
+        let line = line.min(edit.buf.line_count().saturating_sub(1));
+        let at = edit.buf.offset_at(line, 0);
+        edit.buf.click(at, false);
+        let (top, max, view) = edit.v_extent();
+        let h = edit.line_h();
+        let y = line as f32 * h;
+        if y < top || y + h > top + view {
+            let to = (y - (view - h) / 2.0).clamp(0.0, max.max(0.0));
+            let handle = edit.scroll.0.borrow().base_handle.clone();
+            handle.set_offset(point(handle.offset().x, px(-to)));
+        }
+        // The source moved because of the preview: note where both are,
+        // without the preview following it back.
+        edit.preview_changed();
+        cx.notify();
+    }
+
+    /// The preview block holding the caret's line, while editing: the
+    /// preview shades it as the editor shades the line.
+    pub(super) fn caret_block(&self) -> Option<usize> {
+        let md = self.md.as_ref()?;
+        let edit = md.edit.as_ref()?;
+        let line = edit.buf.line_of(edit.buf.head);
+        Some(block_of_line(&md.block_lines, line))
+    }
+
     /// Lines `range` of the editor, with the selection and the caret.
     fn editor_rows(&self, range: Range<usize>, window: &mut Window, cx: &App) -> Vec<AnyElement> {
         let st = Style::get(cx);
@@ -842,6 +1076,7 @@ impl Reader {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let edit = self.md.as_ref()?.edit.as_ref()?;
+        self.sync_panes(edit);
         let count = edit.buf.line_count();
         let this = cx.entity();
         let list_this = this.clone();

@@ -819,6 +819,23 @@ pub struct Settings {
     pub md_font: String,
     /// Markdown is read in `md_font` instead of `md_face`.
     pub md_custom: bool,
+    /// Settings › Reading › Private reading: nothing read is remembered
+    /// (`library::Private`), and start-up shows Home. Off until turned on.
+    pub private: bool,
+    /// Right-click a link to another place in a PDF: a card shows where it
+    /// goes (Settings › Reading › Link previews). On by default.
+    pub link_preview: bool,
+    /// Look up the selection on the web from the page menu (Settings ›
+    /// Reading › Look up).
+    pub lookup: bool,
+    /// The sites listed (`lookup::Site` ids), in any order.
+    pub lookup_sites: Vec<String>,
+    /// Wikipedia and Wiktionary show in a card inside Kitab (Kitab asks the
+    /// wiki itself) instead of the browser. Off until turned on.
+    pub lookup_in_kitab: bool,
+    /// Wikipedia and Wiktionary in this language, translations into it: a
+    /// code from `lookup::LANGUAGES`, or "" for the computer's own.
+    pub lookup_lang: String,
     /// Markdown's text size in percent (one of `MD_TEXT_SIZES`).
     pub md_text: u16,
     /// How a document is sized the first time it is opened.
@@ -939,6 +956,12 @@ impl Default for Settings {
             md_face: MdFace::System,
             md_font: String::new(),
             md_custom: false,
+            private: false,
+            link_preview: true,
+            lookup: true,
+            lookup_sites: crate::lookup::default_sites(),
+            lookup_in_kitab: false,
+            lookup_lang: String::new(),
             md_text: 100,
             open_zoom: OpenZoom::FitWidth,
             new_tab: NewTab::Home,
@@ -1023,6 +1046,13 @@ struct File {
     /// would make it reset every setting).
     md_font: String,
     md_custom: bool,
+    /// Newer than 1.7.1, like `md_font`: an older Kitab ignores them.
+    private: bool,
+    link_preview: bool,
+    lookup: bool,
+    lookup_sites: Vec<String>,
+    lookup_in_kitab: bool,
+    lookup_lang: String,
     /// Percent.
     md_text_size: u16,
     open_zoom: OpenZoom,
@@ -1151,6 +1181,12 @@ impl From<Settings> for File {
             md_face: s.md_face,
             md_font: s.md_font,
             md_custom: s.md_custom,
+            private: s.private,
+            link_preview: s.link_preview,
+            lookup: s.lookup,
+            lookup_sites: s.lookup_sites,
+            lookup_in_kitab: s.lookup_in_kitab,
+            lookup_lang: s.lookup_lang,
             md_text_size: s.md_text,
             open_zoom: s.open_zoom,
             new_tab: s.new_tab,
@@ -1233,6 +1269,23 @@ impl Settings {
             md_face: f.md_face,
             md_font: f.md_font.chars().take(200).collect(),
             md_custom: f.md_custom,
+            private: f.private,
+            link_preview: f.link_preview,
+            lookup: f.lookup,
+            lookup_sites: f
+                .lookup_sites
+                .into_iter()
+                .filter(|id| crate::lookup::Site::from_id(id).is_some())
+                .collect(),
+            lookup_in_kitab: f.lookup_in_kitab,
+            lookup_lang: if crate::lookup::LANGUAGES
+                .iter()
+                .any(|(c, _)| *c == f.lookup_lang)
+            {
+                f.lookup_lang
+            } else {
+                String::new()
+            },
             // A size Kitab doesn't offer (hand-edited, older file) is 100 %.
             md_text: if MD_TEXT_SIZES.contains(&f.md_text_size) {
                 f.md_text_size
@@ -1365,6 +1418,12 @@ mod tests {
             md_face: MdFace::Mono,
             md_font: "Literata".into(),
             md_custom: true,
+            private: true,
+            link_preview: false,
+            lookup: false,
+            lookup_sites: vec!["bing".into(), "deepl".into()],
+            lookup_in_kitab: true,
+            lookup_lang: "ja".into(),
             md_text: 175,
             open_zoom: OpenZoom::FitPage,
             new_tab: NewTab::OpenFile,
@@ -1418,6 +1477,30 @@ mod tests {
         assert!(Settings::from_json("{}").expect("parses").home_progress);
         let s = Settings::from_json(r#"{"home_progress": false}"#).expect("parses");
         assert!(!s.home_progress);
+    }
+
+    #[test]
+    fn look_up_is_in_the_menu_but_the_card_waits_to_be_turned_on() {
+        // A new install, and a file from before Look up existed.
+        for s in [
+            Settings::default(),
+            Settings::from_json(r#"{"md_face": "serif"}"#).expect("parses"),
+        ] {
+            assert!(!s.private, "Private reading starts off");
+            assert!(s.link_preview, "Link previews start on");
+            assert!(s.lookup);
+            assert!(!s.lookup_in_kitab);
+            assert_eq!(s.lookup_sites, crate::lookup::default_sites());
+            assert_eq!(s.lookup_lang, "");
+        }
+        // Unknown sites and languages in the file are dropped.
+        let s = Settings::from_json(
+            r#"{"lookup_sites": ["google", "evil"], "lookup_lang": "xx", "lookup_in_kitab": true}"#,
+        )
+        .expect("parses");
+        assert_eq!(s.lookup_sites, ["google"]);
+        assert_eq!(s.lookup_lang, "");
+        assert!(s.lookup_in_kitab);
     }
 
     #[test]

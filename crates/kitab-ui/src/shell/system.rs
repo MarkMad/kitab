@@ -501,6 +501,52 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Settings › Reading › Private reading. Turning it on says what it
+    /// does first, and only goes ahead on the user's yes; turning it off is
+    /// immediate.
+    pub(crate) fn toggle_private(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if Style::get(cx).private {
+            self.change_style(&|s: &mut Style| s.private = false, cx);
+            self.toast(
+                "Private reading is off. Kitab remembers what you read again.",
+                false,
+                None,
+                cx,
+            );
+            return;
+        }
+        let answer = window.prompt(
+            gpui::PromptLevel::Info,
+            "Turn on Private reading?",
+            Some(
+                "While it's on, Kitab doesn't remember what you open:\n\n\
+                 • Your tabs aren't reopened: Kitab starts on Home every time.\n\
+                 • Files you open don't appear in Recent, Continue reading or the library.\n\
+                 • No reading position, reading time or search index is saved for them.\n\
+                 • Bookmarks and highlights you add last until you close the file. In a PDF, \
+                 Save writes highlights into the file itself, and Kitab asks before closing one with unsaved highlights.\n\n\
+                 What Kitab remembered before stays; to remove it, use Settings › Advanced › Clear history. \
+                 Kitab changes your files only when you save them.",
+            ),
+            &["Turn on Private reading", "Cancel"],
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            if answer.await.ok() == Some(0) {
+                let _ = this.update(cx, |ws, cx| {
+                    ws.change_style(&|s: &mut Style| s.private = true, cx);
+                    ws.toast(
+                        "Private reading is on. Nothing you open is remembered.",
+                        false,
+                        None,
+                        cx,
+                    );
+                });
+            }
+        })
+        .detach();
+    }
+
     pub(crate) fn ask_clear_history(&mut self, ask: bool, cx: &mut Context<Self>) {
         self.system.confirm_clear = ask;
         cx.notify();

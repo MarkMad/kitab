@@ -13,6 +13,7 @@ pub mod splash;
 pub mod trace;
 pub mod trash;
 pub mod update;
+pub mod wiki;
 pub mod xdg;
 
 #[cfg(all(windows, feature = "input"))]

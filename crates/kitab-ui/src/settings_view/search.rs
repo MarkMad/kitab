@@ -174,6 +174,21 @@ const INDEX: &[(Section, &str, &str)] = &[
     ),
     (
         Section::Reading,
+        "Private reading",
+        "private incognito clean slate history remember forget recent tabs session privacy",
+    ),
+    (
+        Section::Reading,
+        "Link previews",
+        "link preview citation reference figure table right click card peek hover go there pdf",
+    ),
+    (
+        Section::Reading,
+        "Look up",
+        "look up lookup search web google duckduckgo bing wikipedia wiktionary dictionary define definition translate translation deepl selection right click menu language",
+    ),
+    (
+        Section::Reading,
         "Focus mode",
         "minimal distraction free hide tabs sidebar dock navigator",
     ),

@@ -335,6 +335,12 @@ impl Reader {
         self.search(cx);
     }
 
+    /// The selected text, as far as it has been read (Look up in the page
+    /// menu).
+    pub fn selection_text(&self) -> Option<String> {
+        self.selected_text_cached()
+    }
+
     /// Characters selected (0 with nothing selected, or text not read yet).
     pub fn selected_text_len(&self) -> usize {
         self.selected_text_cached().map_or(0, |t| t.chars().count())
