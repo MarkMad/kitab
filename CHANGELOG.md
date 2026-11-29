@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-11-30
+
 ### Added
 - **Look up** selected text from the right-click menu: Wikipedia, Wiktionary, Google, DuckDuckGo, Bing, and translation with Google Translate or DeepL, each with its logo, opening in your browser ([#35](https://github.com/t21dev/kitab/issues/35), [#33](https://github.com/t21dev/kitab/issues/33)). Settings › Reading › Look up chooses which sites are listed, the language for Wikipedia, Wiktionary and translations (your computer's by default), or turns it off. Not offered where a document forbids copying its text.
 - **Wikipedia and Wiktionary inside Kitab**: turn on Settings › Reading › Look up › Show Wikipedia and Wiktionary inside Kitab, and they open in a card beside the page instead of the browser: the article's summary, or the word's meanings, pronunciation and origin. While it loads, the card shows the shape of the text to come. Off by default, since Kitab then asks the wiki itself.
