@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.2] - 2026-11-30
+
 ### Changed
 - **Tab bar:** when tabs are hidden past an edge, an arrow there brings them into view. Picking a tab that is already in full view no longer moves the row of tabs.
 - **Look up:** a word with several Wikipedia meanings ("Preview may refer to:") lists them, grouped as on Wikipedia, rather than only that first line, whether the word was found by its exact title or by Wikipedia's search. Click a meaning to read its article in the card; the arrow at its top goes back to the list.
