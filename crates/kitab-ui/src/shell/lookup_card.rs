@@ -33,6 +33,8 @@ pub(super) struct Card {
     serial: u64,
     /// (site, language, text) → the entry.
     cache: HashMap<(&'static str, &'static str, String), Rc<Entry>>,
+    /// The card's text, which Up and Down scroll.
+    scroll: gpui::ScrollHandle,
 }
 
 impl Card {
@@ -48,6 +50,8 @@ struct Open {
     at: Point<Pixels>,
     serial: u64,
     state: State,
+    /// Opened from a list of a word's meanings: that list, for Back.
+    back: Option<String>,
 }
 
 enum State {
@@ -78,6 +82,7 @@ impl Workspace {
             None => State::Loading,
         };
         let loading = matches!(state, State::Loading);
+        self.card.scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         // One floating card at a time: a link's preview closes.
         if let Some(reader) = self.active_reader().cloned() {
             reader.update(cx, |r, cx| r.close_floating(cx));
@@ -89,6 +94,7 @@ impl Workspace {
             at,
             serial,
             state,
+            back: None,
         });
         // Escape closes it.
         window.focus(&self.overlay_focus);
@@ -127,6 +133,29 @@ impl Workspace {
         .detach();
     }
 
+    /// One of a word's meanings, picked in its list: its article in the
+    /// card, with Back to the list.
+    fn open_meaning(&mut self, title: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(o) = self.card.open.as_ref() else {
+            return;
+        };
+        let (site, list, lang, at) = (o.site, o.query.clone(), o.lang, o.at);
+        self.open_lookup(site, title, lang, at, window, cx);
+        if let Some(o) = self.card.open.as_mut() {
+            o.back = Some(list);
+        }
+    }
+
+    /// Back from a meaning to the list it was picked in.
+    fn lookup_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(o) = self.card.open.as_ref()
+            && let Some(list) = o.back.clone()
+        {
+            let (site, lang, at) = (o.site, o.lang, o.at);
+            self.open_lookup(site, list, lang, at, window, cx);
+        }
+    }
+
     /// The card's last answer failed: ask again.
     fn retry_lookup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(o) = self.card.open.as_ref() {
@@ -163,6 +192,25 @@ impl Workspace {
     ) -> Option<AnyElement> {
         let open = self.card.open.as_ref()?;
         let site = open.site;
+        let back = open.back.as_ref().map(|list| {
+            crate::kbd::stop(div().id("lookup-back"), st)
+                .size(px(26.0))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(7.0))
+                .cursor_pointer()
+                .hover(|d| d.bg(st.hover_bg()))
+                .tip(format!("Back to “{list}”"))
+                .on_click(cx.listener(|ws, _, window, cx| ws.lookup_back(window, cx)))
+                .child(
+                    svg()
+                        .path(icon("arrow-left"))
+                        .size(px(14.0))
+                        .text_color(st.c(|c| c.muted)),
+                )
+        });
         let max_h = (f32::from(window.viewport_size().height) - 32.0).clamp(160.0, 480.0);
         let title = match &open.state {
             State::Ready(e) => e.title.clone(),
@@ -175,6 +223,7 @@ impl Workspace {
             .px(px(16.0))
             .pt(px(14.0))
             .pb(px(10.0))
+            .children(back)
             .child(crate::menu::logo(site.logo(), 20.0, st))
             .child(
                 div()
@@ -204,8 +253,7 @@ impl Workspace {
                     }),
             )
             .child(
-                div()
-                    .id("lookup-close")
+                crate::kbd::stop(div().id("lookup-close"), st)
                     .size(px(26.0))
                     .flex_none()
                     .flex()
@@ -249,7 +297,7 @@ impl Workspace {
                     .flex()
                     .flex_col()
                     .gap(px(10.0))
-                    .children(entry_body(e, site, st));
+                    .children(entry_body(e, site, st, cx));
                 vec![if st.animations {
                     text.with_animation(
                         ElementId::NamedInteger("lookup-text".into(), open.serial),
@@ -304,9 +352,22 @@ impl Workspace {
             // reading carries on as if it weren't there.
             .on_key_down(cx.listener(|ws, e: &gpui::KeyDownEvent, window, cx| {
                 let k = &e.keystroke;
-                if k.key == "enter" && !k.modifiers.modified() {
+                // On the card itself: a focused button (Tab) takes its own Enter.
+                if k.key == "enter"
+                    && !k.modifiers.modified()
+                    && ws.overlay_focus.is_focused(window)
+                {
                     cx.stop_propagation();
                     ws.lookup_in_browser(window, cx);
+                } else if matches!(k.key.as_str(), "up" | "down") && !k.modifiers.modified() {
+                    // Up and Down scroll the card's own text.
+                    cx.stop_propagation();
+                    let h = &ws.card.scroll;
+                    let (at, max) = (h.offset(), h.max_offset());
+                    let step = if k.key == "down" { -40.0 } else { 40.0 };
+                    let y = (f32::from(at.y) + step).clamp(-f32::from(max.height), 0.0);
+                    h.set_offset(gpui::point(at.x, px(y)));
+                    cx.notify();
                 } else if PAGE_KEYS.contains(&k.key.as_str()) {
                     cx.stop_propagation();
                     ws.close_lookup(window, cx);
@@ -322,6 +383,7 @@ impl Workspace {
             .child(
                 div()
                     .id("lookup-body")
+                    .track_scroll(&self.card.scroll)
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
@@ -354,9 +416,10 @@ impl Workspace {
     }
 }
 
-/// Keys that move through a document: they pass from the card to the page.
+/// Keys that move through a document: they pass from the card to the page
+/// (Up and Down scroll the card itself).
 const PAGE_KEYS: &[&str] = &[
-    "up", "down", "left", "right", "pageup", "pagedown", "home", "end", "space",
+    "left", "right", "pageup", "pagedown", "home", "end", "space",
 ];
 
 /// A button on a floating card (Look up, link previews): outlined, so it
@@ -367,8 +430,8 @@ pub(crate) fn card_button(
     icon_name: &str,
     st: &Style,
 ) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
+    // A Tab stop, ringed while the keyboard drives (`kbd`).
+    crate::kbd::stop_solid(div().id(id), st)
         .h(px(28.0))
         .px(px(10.0))
         .flex()
@@ -475,7 +538,7 @@ fn skeleton(site: Site, serial: u64, st: &Style) -> AnyElement {
 /// The entry's sections: Wikipedia's paragraphs; Wiktionary's language,
 /// then each part with its heading, a part of speech's headword line
 /// muted and its senses numbered.
-fn entry_body(e: &Entry, site: Site, st: &Style) -> Vec<AnyElement> {
+fn entry_body(e: &Entry, site: Site, st: &Style, cx: &mut Context<Workspace>) -> Vec<AnyElement> {
     let text = |t: &str| {
         div()
             .text_size(px(13.5))
@@ -484,6 +547,7 @@ fn entry_body(e: &Entry, site: Site, st: &Style) -> Vec<AnyElement> {
             .child(t.to_string())
     };
     let mut out = Vec::new();
+    let mut meaning = 0usize;
     for (i, s) in e.sections.iter().enumerate() {
         if site == Site::Wiktionary && i == 0 {
             // The language the entry is in.
@@ -512,7 +576,7 @@ fn entry_body(e: &Entry, site: Site, st: &Style) -> Vec<AnyElement> {
             && !low.starts_with("pronunciation");
         for (j, line) in s.lines.iter().enumerate() {
             col = col.child(match (senses, j) {
-                (true, 0) => text(line).text_color(st.c(|c| c.muted)),
+                (true, 0) => text(line).text_color(st.c(|c| c.muted)).into_any_element(),
                 (true, n) => div()
                     .flex()
                     .gap(px(8.0))
@@ -525,8 +589,39 @@ fn entry_body(e: &Entry, site: Site, st: &Style) -> Vec<AnyElement> {
                             .text_color(st.c(|c| c.faint))
                             .child(format!("{n}.")),
                     )
-                    .child(text(line).flex_1().min_w_0()),
-                _ => text(line),
+                    .child(text(line).flex_1().min_w_0())
+                    .into_any_element(),
+                // One of a word's meanings that names its article: opens it
+                // here, in the card.
+                _ => match s.links.get(j).cloned().flatten() {
+                    Some(title) => {
+                        meaning += 1;
+                        crate::kbd::stop(div().id(("lookup-meaning", meaning)), st)
+                            .flex()
+                            .items_start()
+                            .gap(px(6.0))
+                            .mx(px(-6.0))
+                            .px(px(6.0))
+                            .rounded(px(6.0))
+                            .cursor_pointer()
+                            .hover(|d| d.bg(st.hover_bg()))
+                            .tip(format!("Look up “{title}”"))
+                            .on_click(cx.listener(move |ws, _, window, cx| {
+                                ws.open_meaning(title.clone(), window, cx)
+                            }))
+                            .child(text(line).flex_1().min_w_0())
+                            .child(
+                                div().flex_none().h(px(21.0)).flex().items_center().child(
+                                    svg()
+                                        .path(icon("chevron-right"))
+                                        .size(px(12.0))
+                                        .text_color(st.c(|c| c.faint)),
+                                ),
+                            )
+                            .into_any_element()
+                    }
+                    None => text(line).into_any_element(),
+                },
             });
         }
         out.push(col.into_any_element());

@@ -404,6 +404,10 @@ impl DocEngine for MupdfEngine {
         export_document(src, password, kind, out)
     }
 
+    fn rendering(&self) -> bool {
+        self.engine.rendering()
+    }
+
     fn release_extra(&self, doc: DocHandle) {
         let id = self.ids.lock().ok().and_then(|ids| ids.get(&doc).copied());
         if let Some(id) = id {

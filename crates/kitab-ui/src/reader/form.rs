@@ -177,6 +177,7 @@ impl Reader {
         // Counted at once (a save right after this includes it); taken back
         // if the document refuses it.
         self.form.edits.push(edit.clone());
+        self.work_serial += 1;
         let engine = self.engine.clone();
         let sent = edit.clone();
         cx.spawn(async move |this, cx| {
@@ -197,6 +198,7 @@ impl Reader {
                     log::warn!("filling in a field failed: {e}");
                     if let Some(i) = r.form.edits.iter().rposition(|x| *x == edit) {
                         r.form.edits.remove(i);
+                        r.work_serial += 1;
                     }
                     r.markup.note = Some(format!("Couldn't fill in the field: {e}").into());
                     cx.notify();

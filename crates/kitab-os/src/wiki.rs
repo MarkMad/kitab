@@ -23,6 +23,10 @@ pub struct Entry {
 pub struct Section {
     pub heading: String,
     pub lines: Vec<String>,
+    /// For a list of meanings: the article each line is about, when it
+    /// names one ("Preview (computing), a …" → "Preview (computing)"), so the
+    /// card can open it. Empty, or one per line.
+    pub links: Vec<Option<String>>,
 }
 
 /// Wikimedia asks every client to say who it is and how to reach them.
@@ -38,12 +42,18 @@ pub fn wikipedia(lang: &str, text: &str) -> Result<Entry, String> {
     let q = query(text);
     let base = format!(
         "https://{}.wikipedia.org/w/api.php?action=query&format=json&formatversion=2\
-         &redirects=1&prop=extracts%7Cinfo&inprop=url&exintro=1&explaintext=1",
+         &redirects=1&prop=extracts%7Cinfo%7Cpageprops&ppprop=disambiguation&inprop=url\
+         &exintro=1&explaintext=1",
         subdomain(lang)
     );
     // The exact title first ("Alan turing" redirects to "Alan Turing"), then
     // the wiki's own search for anything else.
     let exact = get(&format!("{base}&titles={}", encode(&q)))?;
+    // A word with several meanings ("Preview may refer to:"): its page's
+    // list of them, not just the line that introduces it.
+    if let Some(e) = meanings_of(lang, &exact) {
+        return Ok(e);
+    }
     if let Some(e) = parse_summary(&exact) {
         return Ok(e);
     }
@@ -51,7 +61,28 @@ pub fn wikipedia(lang: &str, text: &str) -> Result<Entry, String> {
         "{base}&generator=search&gsrlimit=1&gsrsearch={}",
         encode(&q)
     ))?;
+    // The search can land on a list of meanings too.
+    if let Some(e) = meanings_of(lang, &found) {
+        return Ok(e);
+    }
     parse_summary(&found).ok_or_else(|| format!("Wikipedia has no article on “{q}”"))
+}
+
+/// When the page in `answer` is a list of meanings: the whole list, each
+/// line with the article it names. `None` for any other page, or if the
+/// list can't be had (the caller shows the page's summary then).
+fn meanings_of(lang: &str, answer: &str) -> Option<Entry> {
+    if !is_disambiguation(answer) {
+        return None;
+    }
+    let title = pages(answer).first()?["title"].as_str()?.to_string();
+    let url = format!(
+        "https://{}.wikipedia.org/w/api.php?action=query&format=json&formatversion=2{}{}",
+        subdomain(lang),
+        "&redirects=1&prop=extracts%7Cinfo%7Clinks&inprop=url&explaintext=1",
+        format_args!("&plnamespace=0&pllimit=max&titles={}", encode(&title)),
+    );
+    parse_meanings(&get(&url).ok()?)
 }
 
 /// The `lang` Wiktionary's entry for the word `text`: as written, else in
@@ -170,8 +201,107 @@ fn parse_summary(json: &str) -> Option<Entry> {
         sections: vec![Section {
             heading: String::new(),
             lines,
+            links: Vec::new(),
         }],
     })
+}
+
+/// Whether the page found is a list of a word's meanings.
+fn is_disambiguation(json: &str) -> bool {
+    pages(json)
+        .first()
+        .is_some_and(|p| p["pageprops"].get("disambiguation").is_some())
+}
+
+/// A list of a word's meanings ("Preview may refer to:"), from its page's
+/// whole text: the line that introduces it, then each group of meanings
+/// under its heading ("Music", "Computing"), up to a card's worth. "See
+/// also" is left for the page itself.
+fn parse_meanings(json: &str) -> Option<Entry> {
+    const MAX_LINES: usize = 14;
+    let page = pages(json).into_iter().next()?;
+    let extract = page["extract"].as_str()?.trim();
+    // The articles the page links to: a line about one starts with its name.
+    // (Not the page itself: that would open this list again.)
+    let own = page["title"].as_str().unwrap_or_default().to_lowercase();
+    let targets: Vec<String> = page["links"]
+        .as_array()
+        .map(|l| {
+            l.iter()
+                .filter_map(|x| x["title"].as_str().map(str::to_string))
+                .filter(|t| t.to_lowercase() != own)
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut sections = vec![Section {
+        heading: String::new(),
+        lines: Vec::new(),
+        links: Vec::new(),
+    }];
+    let mut count = 0;
+    let mut skipping = false;
+    for raw in extract.lines() {
+        let line = raw.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with("==") && line.ends_with("==") {
+            let heading = line.trim_matches('=').trim().to_string();
+            skipping = heading.eq_ignore_ascii_case("see also");
+            if !skipping {
+                sections.push(Section {
+                    heading,
+                    lines: Vec::new(),
+                    links: Vec::new(),
+                });
+            }
+            continue;
+        }
+        if skipping {
+            continue;
+        }
+        if count >= MAX_LINES {
+            break;
+        }
+        let mut text = tidy(line);
+        if text.chars().count() > 160 {
+            text = text.chars().take(157).collect::<String>() + "…";
+        }
+        let target = named_article(line, &targets);
+        let last = sections.last_mut()?;
+        last.lines.push(text);
+        last.links.push(target);
+        count += 1;
+    }
+    // A heading left with nothing under it (its group was past the cut, or
+    // held only subheadings) goes.
+    sections.retain(|s| !s.lines.is_empty());
+    (count > 1).then(|| Entry {
+        title: page["title"].as_str().unwrap_or_default().to_string(),
+        url: page["fullurl"].as_str().unwrap_or_default().to_string(),
+        sections,
+    })
+}
+
+/// The article a line of a list of meanings is about: the longest of the
+/// page's links that the line starts with, ignoring quotes and case
+/// ("\"Previews\" (Smash), a 2012 TV episode" → "Previews (Smash)").
+fn named_article(line: &str, targets: &[String]) -> Option<String> {
+    let norm = |s: &str| s.replace(['"', '“', '”'], "").to_lowercase();
+    let line = norm(line);
+    targets
+        .iter()
+        .filter(|t| {
+            let t = norm(t);
+            // The whole name, not the start of a longer word.
+            line.starts_with(&t)
+                && line[t.len()..]
+                    .chars()
+                    .next()
+                    .is_none_or(|c| !c.is_alphanumeric())
+        })
+        .max_by_key(|t| t.len())
+        .cloned()
 }
 
 /// Sections of a Wiktionary entry not worth a small card.
@@ -231,6 +361,7 @@ fn parse_dictionary(json: &str) -> Option<Entry> {
     let mut sections = vec![Section {
         heading: parts[start].1.clone(),
         lines: Vec::new(),
+        links: Vec::new(),
     }];
     // What a word means comes first: each part of speech with its senses,
     // then how it's said, then where it comes from (in short).
@@ -245,11 +376,13 @@ fn parse_dictionary(json: &str) -> Option<Entry> {
             said.get_or_insert_with(|| Section {
                 heading: heading.clone(),
                 lines: vec![lines[0].clone()],
+                links: Vec::new(),
             });
         } else if low.starts_with("etymology") {
             origin.get_or_insert_with(|| Section {
                 heading: heading.clone(),
                 lines: vec![cut(&lines[0], 220)],
+                links: Vec::new(),
             });
         } else if len <= 1400 {
             let lines: Vec<String> = lines.iter().take(8).cloned().collect();
@@ -257,6 +390,7 @@ fn parse_dictionary(json: &str) -> Option<Entry> {
             senses.push(Section {
                 heading: heading.clone(),
                 lines,
+                links: Vec::new(),
             });
         }
     }
@@ -440,6 +574,93 @@ mod tests {
         let missing = r#"{"query":{"pages":[{"title":"Zzz","missing":true}]}}"#;
         assert_eq!(parse_summary(missing), None);
         assert_eq!(parse_summary("not json"), None);
+    }
+
+    /// Asks Wikipedia itself: `cargo test -p kitab-os -- --ignored`.
+    #[test]
+    #[ignore = "needs the network"]
+    fn wikipedia_lists_a_words_meanings_live() {
+        let e = wikipedia("en", "Preview").expect("an answer");
+        assert_eq!(e.title, "Preview");
+        assert!(e.sections.len() > 2, "{:?}", e.sections);
+        assert!(e.sections.iter().any(|s| s.heading == "Computing"));
+        // Most meanings can be opened.
+        let linked = e
+            .sections
+            .iter()
+            .flat_map(|s| &s.links)
+            .filter(|l| l.is_some())
+            .count();
+        assert!(linked >= 5, "{:?}", e.sections);
+    }
+
+    #[test]
+    fn a_word_with_several_meanings_lists_them_by_group() {
+        let flagged = r#"{"query":{"pages":[{"title":"Preview","pageprops":{"disambiguation":""},
+            "extract":"Preview may refer to:"}]}}"#;
+        assert!(is_disambiguation(flagged));
+        let plain = r#"{"query":{"pages":[{"title":"Alan Turing","extract":"A mathematician."}]}}"#;
+        assert!(!is_disambiguation(plain));
+        let json = r#"{"query":{"pages":[{"title":"Preview","fullurl":"https://en.wikipedia.org/wiki/Preview",
+            "links":[{"ns":0,"title":"The Preview (EP)"},{"ns":0,"title":"Preview (computing)"},{"ns":0,"title":"Preview (macOS)"},{"ns":0,"title":"Preview"},{"ns":0,"title":"MacOS"}],
+            "extract":"Preview may refer to:\n\n\n== Arts and entertainment ==\n\n\n=== Music ===\nThe Preview (EP), by Chiddy Bang, 2010\n\n== Computing ==\nPreview (computing), a function to display something before it is produced\nPreview (macOS), the image and PDF viewer of macOS\n\n== See also ==\nAll pages with titles beginning with Preview"}]}}"#;
+        let e = parse_meanings(json).expect("meanings");
+        assert_eq!(e.title, "Preview");
+        let headings: Vec<&str> = e.sections.iter().map(|s| s.heading.as_str()).collect();
+        // The empty "Arts and entertainment" (only a subheading) and "See also" go.
+        assert_eq!(headings, ["", "Music", "Computing"]);
+        assert_eq!(e.sections[0].lines, ["Preview may refer to:"]);
+        assert_eq!(e.sections[2].lines.len(), 2);
+        // Each meaning with the article it names, from the page's links.
+        assert_eq!(e.sections[1].links, [Some("The Preview (EP)".to_string())]);
+        assert_eq!(
+            e.sections[2].links,
+            [
+                Some("Preview (computing)".to_string()),
+                Some("Preview (macOS)".to_string())
+            ]
+        );
+        assert_eq!(e.sections[0].links, [None]);
+        assert!(
+            !e.sections
+                .iter()
+                .flat_map(|s| &s.lines)
+                .any(|l| l.contains("All pages"))
+        );
+        // Only the introducing line: not worth a list.
+        let thin = r#"{"query":{"pages":[{"title":"X","extract":"X may refer to:"}]}}"#;
+        assert_eq!(parse_meanings(thin), None);
+    }
+
+    #[test]
+    fn a_meaning_line_names_the_longest_article_it_starts_with() {
+        let t = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let links = t(&[
+            "Preview",
+            "Preview (computing)",
+            "Previews (Smash)",
+            "Test screening",
+        ]);
+        let at = |l: &str| named_article(l, &links);
+        assert_eq!(
+            at("Preview (computing), a function").as_deref(),
+            Some("Preview (computing)")
+        );
+        assert_eq!(
+            at("\"Previews\" (Smash), a 2012 TV episode").as_deref(),
+            Some("Previews (Smash)")
+        );
+        assert_eq!(
+            at("test screening, a showing").as_deref(),
+            Some("Test screening")
+        );
+        // "Previewing" is not "Preview"; an unlinked line has none.
+        assert_eq!(at("Previewing something"), None);
+        assert_eq!(
+            at("Preview in the software release life cycle").as_deref(),
+            Some("Preview")
+        );
+        assert_eq!(at("Something else entirely"), None);
     }
 
     #[test]

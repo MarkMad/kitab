@@ -1304,6 +1304,30 @@ fn flatten(
     }
 }
 
+impl Workspace {
+    /// The tab strip's arrows: a strip's width of tabs that way, less one
+    /// tab so where it was is still in sight, starting on a tab's edge.
+    fn scroll_tabs(&mut self, right: bool, cx: &mut Context<Self>) {
+        let view = f32::from(self.tab_scroll.bounds().size.width);
+        let max = f32::from(self.tab_scroll.max_offset().width);
+        if view <= 0.0 || max <= 0.0 {
+            return;
+        }
+        let step = if self.tab_w > 0.0 {
+            self.tab_w + 4.0
+        } else {
+            224.0
+        };
+        let off = -f32::from(self.tab_scroll.offset().x);
+        let page = (((view + 4.0) / step).floor() - 1.0).max(1.0) * step;
+        let to = if right { off + page } else { off - page };
+        let x = ((to / step).round() * step).clamp(0.0, max);
+        self.tab_scroll.set_offset(gpui::point(px(-x), px(0.0)));
+        self.tab_snap = None;
+        cx.notify();
+    }
+}
+
 /// The title bar's empty stretch that is always kept to drag the window by,
 /// however many tabs are open.
 const DRAG_MIN: f32 = 56.0;
@@ -1462,19 +1486,31 @@ impl Workspace {
                 let step = tab_w + 4.0;
                 let k = (((strip_w + 4.0) / step).floor() as usize).max(1);
                 let off = -f32::from(self.tab_scroll.offset().x);
-                let mut first = (off / step).round().max(0.0) as usize;
-                if a < first {
-                    first = a;
-                } else if a >= first + k {
-                    first = a + 1 - k;
-                }
                 // From the tabs there are now (last frame's may be one short).
                 let max = (n * step - 4.0 - strip_w).max(0.0);
-                let x = (first as f32 * step).min(max);
-                self.tab_scroll.set_offset(gpui::point(px(-x), px(0.0)));
-                // A tab sliding in is narrower for a few frames and GPUI
-                // clamps the offset to that: hold it until it sticks.
-                self.tab_snap = Some((x, 30));
+                let (start, end) = (a as f32 * step, a as f32 * step + tab_w);
+                let in_view = start >= off - 0.5 && end <= off + strip_w + 0.5;
+                // A tab already in full view, picked: the strip stays where it
+                // is (it used to snap to a tab's edge, shifting every tab by
+                // up to half a tab). A resize, or a tab out of view, lines
+                // the strip up on a tab's edge with the tab in view.
+                let x = if in_view && !resized {
+                    None
+                } else {
+                    let mut first = (off / step).round().max(0.0) as usize;
+                    if a < first {
+                        first = a;
+                    } else if a >= first + k {
+                        first = a + 1 - k;
+                    }
+                    Some((first as f32 * step).min(max))
+                };
+                if let Some(x) = x {
+                    self.tab_scroll.set_offset(gpui::point(px(-x), px(0.0)));
+                    // A tab sliding in is narrower for a few frames and GPUI
+                    // clamps the offset to that: hold it until it sticks.
+                    self.tab_snap = Some((x, 30));
+                }
             }
             // The width moved this frame: line up again on the next one.
             self.reveal_tab = resized;
@@ -1767,6 +1803,55 @@ impl Workspace {
                         .bg(st.c(|c| c.line)),
                 )
         };
+        // On each faded edge, an arrow that brings the hidden tabs that way
+        // into view: not everyone thinks to scroll a row of tabs.
+        let arrow = |left: bool, cx: &mut Context<Self>| {
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .map(|d| {
+                    if left {
+                        d.left(px(2.0))
+                    } else {
+                        d.right(px(2.0))
+                    }
+                })
+                .flex()
+                .items_center()
+                .child(
+                    crate::kbd::stop(div().id(if left { "tabs-left" } else { "tabs-right" }), st)
+                        .size(px(22.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(6.0))
+                        .bg(st.c(|c| c.bg))
+                        .border_1()
+                        .border_color(st.c(|c| c.line))
+                        .cursor_pointer()
+                        .hover(|d| d.bg(st.c(|c| c.bg).blend(st.hover_bg())))
+                        .tip(if left {
+                            "Tabs to the left"
+                        } else {
+                            "Tabs to the right"
+                        })
+                        .on_click(cx.listener(move |ws, _, _, cx| {
+                            cx.stop_propagation();
+                            ws.scroll_tabs(!left, cx)
+                        }))
+                        .child(
+                            svg()
+                                .path(icon(if left {
+                                    "chevron-left"
+                                } else {
+                                    "chevron-right"
+                                }))
+                                .size(px(13.0))
+                                .text_color(st.c(|c| c.muted)),
+                        ),
+                )
+        };
         let strip = div()
             .relative()
             .flex()
@@ -1774,8 +1859,10 @@ impl Workspace {
             .min_w_0()
             .h_full()
             .child(strip)
-            .when(hidden_left, |d| d.child(fade(true)))
-            .when(hidden_right, |d| d.child(fade(false)));
+            .when(hidden_left, |d| d.child(fade(true)).child(arrow(true, cx)))
+            .when(hidden_right, |d| {
+                d.child(fade(false)).child(arrow(false, cx))
+            });
         bar = bar
             // Pinned tabs: always in view, a hairline after them.
             .when(pinned > 0, |b| {
@@ -2795,7 +2882,7 @@ impl Workspace {
                         st.c(|c| c.muted)
                     })
                     .when(on, |d| d.bg(st.c(|c| c.raised)).shadow(st.elev()))
-                    .when(side, |d| d.bg(st.c(|c| c.hover)))
+                    .when(side, |d| d.bg(st.selected_bg()))
                     .hover(|d| {
                         d.bg(if on { st.raised_hover() } else { st.hover_bg() })
                             .text_color(st.c(|c| c.text))

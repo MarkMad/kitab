@@ -121,8 +121,7 @@ impl Reader {
                     ),
             )
             .child(
-                div()
-                    .id("footnote-close")
+                crate::kbd::stop(div().id("footnote-close"), st)
                     .size(px(26.0))
                     .flex_none()
                     .flex()
@@ -170,8 +169,7 @@ impl Reader {
                     .child("In this document"),
             )
             .child(
-                div()
-                    .id("footnote-go")
+                crate::kbd::stop_solid(div().id("footnote-go"), st)
                     .h(px(28.0))
                     .px(px(10.0))
                     .flex()

@@ -250,6 +250,14 @@ impl Style {
         self.ca(|c| c.text, if light { 0.06 } else { 0.08 })
     }
 
+    /// A picked or keyboard-highlighted row or toggle: a step stronger than
+    /// [`Style::hover_bg`], so it stands apart from the row under the mouse
+    /// and reads in dark themes (the `hover` token is too close to them).
+    pub fn selected_bg(&self) -> Hsla {
+        let light = self.theme.appearance == kitab_theme::Appearance::Light;
+        self.ca(|c| c.text, if light { 0.10 } else { 0.14 })
+    }
+
     /// The hover on something raised that casts a shadow: solid, so the
     /// shadow beneath doesn't show through as a grey glow.
     pub fn raised_hover(&self) -> Hsla {

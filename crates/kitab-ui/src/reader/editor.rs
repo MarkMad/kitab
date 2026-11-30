@@ -27,6 +27,9 @@ use std::time::Duration;
 
 const FONT_SIZE: f32 = 14.0;
 const LINE_H: f32 = 22.0;
+/// Space kept between the caret's line and the bottom of the editor: the
+/// sideways scroll bar's height and a little air.
+const REVEAL_MARGIN: f32 = BAR + 6.0;
 const GUTTER: f32 = 52.0;
 const PAD: f32 = 12.0;
 /// Pause after the last keystroke before the preview re-parses.
@@ -214,13 +217,33 @@ impl Editor {
     /// (always to the top, moving down past the last visible line jumped a
     /// whole screen).
     fn reveal(&self, line: usize) {
-        let top = -f32::from(self.scroll.0.borrow().base_handle.offset().y) / self.line_h();
-        let strategy = if (line as f32) < top {
-            ScrollStrategy::Top
-        } else {
-            ScrollStrategy::Bottom
+        let h = self.scroll.0.borrow().base_handle.clone();
+        let lh = self.line_h();
+        let top = -f32::from(h.offset().y);
+        let line_top = line as f32 * lh;
+        if line_top < top {
+            self.scroll.scroll_to_item(line, ScrollStrategy::Top);
+            return;
+        }
+        let Some(view) = self.area.get().map(|b| f32::from(b.size.height)) else {
+            self.scroll.scroll_to_item(line, ScrollStrategy::Bottom);
+            return;
         };
-        self.scroll.scroll_to_item(line, strategy);
+        // Below the view: up to just above the sideways scroll bar, never
+        // under it (the list has room below its last line for that).
+        let room = view - REVEAL_MARGIN;
+        let bottom = line_top + lh;
+        if bottom > top + room {
+            // Not capped at the last frame's end: a line just added (Enter
+            // on the last line) is past it. The list keeps it in range.
+            let to = (bottom - room).max(0.0);
+            h.set_offset(gpui::point(h.offset().x, px(-to)));
+        }
+    }
+
+    /// Bumped by every edit.
+    pub(super) fn generation(&self) -> u64 {
+        self.generation
     }
 
     /// The line with the most characters (the editor's font is monospaced),
@@ -1251,6 +1274,8 @@ impl Reader {
             list_this.read(cx).editor_rows(range, window, cx)
         })
         .track_scroll(edit.scroll.clone())
+        // Room under the last line, so it can sit above the sideways bar.
+        .pb(px(REVEAL_MARGIN))
         // Sideways wheel turns (Shift+wheel) scroll the text sideways (below),
         // never the lines up and down.
         .map(|mut el| {

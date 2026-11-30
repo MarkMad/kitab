@@ -867,7 +867,7 @@ impl Workspace {
                             .rounded(px(7.0))
                             .text_size(px(12.5))
                             .cursor_pointer()
-                            .when(on, |d| d.bg(st.c(|c| c.hover)).text_color(st.c(|c| c.text)))
+                            .when(on, |d| d.bg(st.selected_bg()).text_color(st.c(|c| c.text)))
                             .when(!on, |d| d.text_color(st.c(|c| c.muted)))
                             .hover(|d| d.bg(st.hover_bg()))
                             .on_click(cx.listener(move |ws, _, _, cx| {

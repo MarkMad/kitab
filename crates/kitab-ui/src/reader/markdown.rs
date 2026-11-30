@@ -326,7 +326,7 @@ impl Reader {
     }
 
     pub(super) fn md_element(&mut self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
-        let st = Style::get(cx).clone();
+        let st = self.shared_style(cx);
         let scale = self.md_scale();
         let Some(md) = self.md.as_ref() else {
             return div().into_any_element();

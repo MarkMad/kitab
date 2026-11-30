@@ -525,8 +525,7 @@ impl Reader {
                     ),
             )
             .child(
-                div()
-                    .id("link-preview-close")
+                crate::kbd::stop(div().id("link-preview-close"), st)
                     .size(px(26.0))
                     .flex_none()
                     .flex()
@@ -564,8 +563,7 @@ impl Reader {
                     .child("In this document"),
             )
             .child(
-                div()
-                    .id("link-preview-go")
+                crate::kbd::stop_solid(div().id("link-preview-go"), st)
                     .h(px(28.0))
                     .px(px(10.0))
                     .flex()

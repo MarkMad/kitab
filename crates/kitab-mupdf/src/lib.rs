@@ -139,9 +139,12 @@ struct DocEntry {
 /// start on first use. `Send + Sync`, so share it behind an `Arc`.
 pub struct Engine {
     workers: Mutex<Vec<Option<Sender<Job>>>>,
-    /// Render jobs queued or running per worker, to send the next one to the
+    /// Jobs queued or running per worker, to send the next render to the
     /// least busy worker of a document.
     inflight: Vec<AtomicU64>,
+    /// Page renders queued or running, on every worker: background work
+    /// (library search's text) waits while there are any.
+    rendering: AtomicU64,
     docs: Mutex<HashMap<DocId, DocEntry>>,
     next_id: AtomicU64,
 }
@@ -185,6 +188,7 @@ impl Engine {
         Engine {
             workers: Mutex::new(vec![None; threads]),
             inflight: (0..threads).map(|_| AtomicU64::new(0)).collect(),
+            rendering: AtomicU64::new(0),
             docs: Mutex::new(HashMap::new()),
             next_id: AtomicU64::new(1),
         }
@@ -277,13 +281,24 @@ impl Engine {
         f: impl FnOnce(&doc::OpenDoc) -> Result<R, String> + Send + 'static,
     ) -> Result<R, String> {
         let (worker, _, _) = self.entry(doc)?;
-        self.call(worker, Some(doc), move |state| {
+        // Counted with the renders, so a render goes to a free helper
+        // rather than queueing behind text, links or a search here.
+        let counter = &self.inflight[worker];
+        counter.fetch_add(1, Ordering::Relaxed);
+        let result = self.call(worker, Some(doc), move |state| {
             let slot = state
                 .docs
                 .get(&doc)
                 .ok_or_else(|| "the document was closed".to_string())?;
             f(&slot.doc)
-        })?
+        });
+        counter.fetch_sub(1, Ordering::Relaxed);
+        result?
+    }
+
+    /// Whether any page render is queued or running.
+    pub fn rendering(&self) -> bool {
+        self.rendering.load(Ordering::Relaxed) > 0
     }
 
     /// Open a document and describe it: format, metadata, every page's own
@@ -425,6 +440,7 @@ impl Engine {
         let stale_on_worker = stale.clone();
         let counter = &self.inflight[worker];
         counter.fetch_add(1, Ordering::Relaxed);
+        self.rendering.fetch_add(1, Ordering::Relaxed);
         let result = self.call(worker, Some(doc), move |state| {
             if stale_on_worker() {
                 return Ok::<_, String>(None);
@@ -471,6 +487,7 @@ impl Engine {
             Ok((!stale_on_worker()).then_some(bitmap))
         });
         counter.fetch_sub(1, Ordering::Relaxed);
+        self.rendering.fetch_sub(1, Ordering::Relaxed);
         let bitmap = result??;
         Ok(bitmap.filter(|_| !stale()))
     }

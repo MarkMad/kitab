@@ -90,7 +90,9 @@ impl Tool {
 pub(super) struct Placed {
     pub local: u64,
     pub id: Option<i64>,
-    pub mark: Mark,
+    /// Shared: the overlay hands each frame's marks to its canvas without
+    /// copying them (a pen stroke's points included).
+    pub mark: std::sync::Arc<Mark>,
 }
 
 /// A note or text box being written, at a page point.
@@ -322,7 +324,7 @@ impl Reader {
                     r.markup.marks.push(Placed {
                         local,
                         id: Some(id),
-                        mark,
+                        mark: std::sync::Arc::new(mark),
                     });
                 }
                 cx.notify();
@@ -342,7 +344,7 @@ impl Reader {
         self.markup.marks.push(Placed {
             local,
             id: None,
-            mark: mark.clone(),
+            mark: std::sync::Arc::new(mark.clone()),
         });
         let (library, path) = (self.library.clone(), self.path.clone());
         cx.spawn(async move |this, cx| {
@@ -378,7 +380,7 @@ impl Reader {
                 .detach();
         }
         cx.notify();
-        Some(placed.mark)
+        Some(std::sync::Arc::unwrap_or_clone(placed.mark))
     }
 
     /// Take a mark away (the Marks panel's delete).
@@ -398,7 +400,7 @@ impl Reader {
             .marks
             .iter()
             .rev()
-            .find(|p| p.mark == *mark)
+            .find(|p| *p.mark == *mark)
             .map(|p| p.local)
     }
 
@@ -519,7 +521,7 @@ impl Reader {
             .marks
             .iter()
             .find(|p| p.local == local)
-            .map(|p| p.mark.clone())
+            .map(|p| (*p.mark).clone())
         else {
             return;
         };
@@ -539,7 +541,7 @@ impl Reader {
             .marks
             .iter()
             .find(|p| p.local == local)
-            .map(|p| p.mark.clone())
+            .map(|p| (*p.mark).clone())
             .filter(|m| matches!(m.shape, MarkShape::Text { .. }))
     }
 
@@ -601,7 +603,7 @@ impl Reader {
                 .rounded(px(7.0))
                 .text_size(px(14.0))
                 .text_color(st.c(|c| c.text))
-                .when(on, |d| d.bg(st.c(|c| c.hover)))
+                .when(on, |d| d.bg(st.selected_bg()))
                 .hover(|d| d.bg(st.hover_bg()))
                 .tip(tip)
                 .child(label)
@@ -709,7 +711,7 @@ impl Reader {
             .marks
             .iter()
             .find(|p| p.local == local)
-            .map(|p| p.mark.clone())
+            .map(|p| (*p.mark).clone())
         else {
             return;
         };
@@ -755,6 +757,7 @@ impl Reader {
             self.unplace(l, cx);
         }
         self.markup.deleted.clear();
+        self.work_serial += 1;
         self.markup.retexted.clear();
         self.markup.undo.clear();
         self.markup.redo.clear();
@@ -988,7 +991,7 @@ impl Reader {
             }
             let moved = orig.translated(dx, dy);
             if let Some(p) = self.markup.marks.iter_mut().find(|p| p.local == local) {
-                p.mark = moved;
+                p.mark = std::sync::Arc::new(moved);
             }
             cx.notify();
             return;
@@ -1034,11 +1037,11 @@ impl Reader {
                 .marks
                 .iter()
                 .find(|p| p.local == local)
-                .map(|p| p.mark.clone());
+                .map(|p| (*p.mark).clone());
             // Put it back as it was; a real move is then kept as a new place,
             // in the library and in undo.
             if let Some(p) = self.markup.marks.iter_mut().find(|p| p.local == local) {
-                p.mark = orig.clone();
+                p.mark = std::sync::Arc::new(orig.clone());
             }
             if let Some(now) = now.filter(|m| *m != orig && m.is_valid()) {
                 self.replace_mark(&orig, now.clone(), cx);
@@ -1387,7 +1390,7 @@ impl Reader {
     /// The marks on page `ix` (and the one being drawn), painted over the page.
     pub(super) fn markup_overlay(&self, ix: usize, ppt: f32) -> Option<AnyElement> {
         let page = ix as u32;
-        let mut marks: Vec<Mark> = self
+        let mut marks: Vec<std::sync::Arc<Mark>> = self
             .markup
             .marks
             .iter()
@@ -1395,7 +1398,7 @@ impl Reader {
             .map(|p| p.mark.clone())
             .collect();
         if let Some((m, _)) = self.markup.drawing.as_ref().filter(|(m, _)| m.page == page) {
-            marks.push(m.clone());
+            marks.push(std::sync::Arc::new(m.clone()));
         }
         if marks.is_empty() {
             return None;
@@ -1425,7 +1428,12 @@ impl Reader {
     /// A save is running.
     /// The marks, field edits and deletions not yet saved into the file.
     pub fn pending_marks(&self) -> (Vec<Mark>, Vec<kitab_core::AnnotEdit>) {
-        let marks = self.markup.marks.iter().map(|p| p.mark.clone()).collect();
+        let marks = self
+            .markup
+            .marks
+            .iter()
+            .map(|p| (*p.mark).clone())
+            .collect();
         let edits = kitab_core::latest_edits(&self.form.edits)
             .into_iter()
             .map(kitab_core::AnnotEdit::Field)
@@ -1468,6 +1476,7 @@ impl Reader {
     pub fn delete_file_annot(&mut self, page: u32, index: u32, cx: &mut Context<Self>) {
         if !self.markup.deleted.contains(&(page, index)) {
             self.markup.deleted.push((page, index));
+            self.work_serial += 1;
             cx.notify();
         }
     }
@@ -1475,6 +1484,7 @@ impl Reader {
     /// Keep an annotation after all (before saving).
     pub fn restore_file_annot(&mut self, page: u32, index: u32, cx: &mut Context<Self>) {
         self.markup.deleted.retain(|d| *d != (page, index));
+        self.work_serial += 1;
         cx.notify();
     }
 
@@ -1659,6 +1669,7 @@ impl Reader {
                 self.markup.deleted.clear();
                 self.markup.retexted.clear();
                 self.form.edits.clear();
+                self.work_serial += 1;
                 self.file_annots = None;
                 self.markup.undo.clear();
                 self.markup.redo.clear();
@@ -1760,7 +1771,7 @@ impl Reader {
                             .items_center()
                             .justify_center()
                             .rounded(px(7.0))
-                            .when(m.size == i, |d| d.bg(st.c(|c| c.hover)))
+                            .when(m.size == i, |d| d.bg(st.selected_bg()))
                             .hover(|d| d.bg(st.hover_bg()))
                             .tip(["Thin", "Medium", "Thick"][i])
                             .child(div().size(px(dot)).rounded_full().bg(st.c(|c| c.text)))

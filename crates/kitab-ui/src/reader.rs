@@ -380,6 +380,13 @@ pub struct Reader {
     /// Bumped by any key, wheel or other modifier: a Ctrl peek waiting to
     /// open checks it hasn't changed (`link_preview::arm_peek`).
     peek_serial: u64,
+    /// Bumped when form fields or annotations to take out change: with the
+    /// editor's own count, it tells crash recovery whether to look again.
+    work_serial: u64,
+    /// This frame's settings, taken once as it starts: each page and
+    /// Markdown block drawn in it shares them rather than copying them all
+    /// (a dozen strings and two themes) for itself.
+    frame_style: Option<std::rc::Rc<Style>>,
     /// The link a Ctrl peek is waiting to open (its page and place).
     peek_armed: Option<(usize, kitab_core::RectPt)>,
     /// Bumped to end a live-reload loop.
@@ -542,6 +549,8 @@ impl Reader {
             preview_released: Vec::new(),
             hover_link: None,
             peek_serial: 0,
+            work_serial: 0,
+            frame_style: None,
             peek_armed: None,
             watch_gen: 0,
             parked: false,
@@ -1384,6 +1393,15 @@ impl Reader {
                     (None, Some(doc)) => {
                         let mut out = Vec::with_capacity(pages as usize);
                         for p in 0..pages {
+                            // Pages being drawn go first: wait while there
+                            // are any (a second at most, so a long scroll
+                            // can't hold the index back for ever).
+                            for _ in 0..40 {
+                                if !engine.rendering() {
+                                    break;
+                                }
+                                std::thread::sleep(std::time::Duration::from_millis(25));
+                            }
                             match engine.page_text(doc, p) {
                                 Some(t) => out.push(t),
                                 // Closed while reading it (the first page
@@ -1486,6 +1504,13 @@ impl Reader {
     pub(crate) fn paper(&self, cx: &gpui::App) -> gpui::Hsla {
         self.page_tint(cx)
             .map_or_else(gpui::white, |t| t.paper().into())
+    }
+
+    /// The settings this frame started with (see `frame_style`).
+    pub(super) fn shared_style(&self, cx: &gpui::App) -> std::rc::Rc<Style> {
+        self.frame_style
+            .clone()
+            .unwrap_or_else(|| std::rc::Rc::new(Style::get(cx).clone()))
     }
 
     pub fn right_to_left(&self, cx: &gpui::App) -> bool {
@@ -2052,7 +2077,7 @@ impl Reader {
         if self.md.is_some() {
             return self.md_element(ix, cx);
         }
-        let st = Style::get(cx).clone();
+        let st = self.shared_style(cx);
         let size = self.page_size(ix);
         let ppt = self.px_per_pt(ix);
         let (w, h) = (size.w * ppt, size.h * ppt);
@@ -2615,6 +2640,7 @@ impl Render for Reader {
 impl Reader {
     fn render_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let st = Style::get(cx).clone();
+        self.frame_style = Some(std::rc::Rc::new(st.clone()));
         self.scale_factor = window.scale_factor();
         // Settings › Reading › Markdown text size changed: an open Markdown
         // file without a zoom of its own takes the new size now.
@@ -2877,7 +2903,20 @@ impl Reader {
                     }
                 }),
             )
-            .capture_key_down(cx.listener(|r, _: &gpui::KeyDownEvent, _, _| r.disarm_peek()))
+            .capture_key_down(cx.listener(|r, e: &gpui::KeyDownEvent, _, cx| {
+                r.disarm_peek();
+                // Esc closes a floating card first, wherever focus is (the
+                // find field would otherwise take the first Esc).
+                if e.keystroke.key == "escape" && !e.keystroke.modifiers.modified() {
+                    if r.link_preview.is_some() {
+                        r.close_link_preview(cx);
+                        cx.stop_propagation();
+                    } else if r.note.is_some() {
+                        r.close_note(cx);
+                        cx.stop_propagation();
+                    }
+                }
+            }))
             .on_action(cx.listener(|r, _: &HistoryBack, _, cx| r.history(true, cx)))
             .on_action(cx.listener(|r, _: &HistoryForward, _, cx| r.history(false, cx)))
             .on_mouse_down(
@@ -2897,9 +2936,13 @@ impl Reader {
                 MouseButton::Navigate(gpui::NavigationDirection::Forward),
                 cx.listener(|r, _, _, cx| r.history(false, cx)),
             )
-            .on_key_down(cx.listener(|r, e: &gpui::KeyDownEvent, _, cx| {
-                // A link's or a note's card is open: Enter goes there.
-                if e.keystroke.key == "enter" && !e.keystroke.modifiers.modified() {
+            .on_key_down(cx.listener(|r, e: &gpui::KeyDownEvent, window, cx| {
+                // A link's or a note's card is open: Enter goes there (unless
+                // one of its buttons has focus from Tab: it takes the Enter).
+                if e.keystroke.key == "enter"
+                    && !e.keystroke.modifiers.modified()
+                    && r.focus.is_focused(window)
+                {
                     if r.link_preview.is_some() {
                         r.go_to_preview(cx);
                         cx.stop_propagation();

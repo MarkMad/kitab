@@ -283,5 +283,10 @@ pub trait DocEngine: Send + Sync + 'static {
     /// The document's tab went out of sight: close any extra handles kept
     /// to render it faster (they open again on the next render).
     fn release_extra(&self, _doc: DocHandle) {}
+    /// Whether pages are being drawn right now: background work (library
+    /// search's text) waits, so it never slows scrolling.
+    fn rendering(&self) -> bool {
+        false
+    }
     fn close(&self, doc: DocHandle);
 }
