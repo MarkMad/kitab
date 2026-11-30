@@ -193,6 +193,9 @@ pub struct Workspace {
     pinned_n: usize,
     /// The strip's lined-up scroll offset, held for up to this many frames.
     tab_snap: Option<(f32, u32)>,
+    /// The strip gliding sideways (its arrows, the wheel over it): where to
+    /// and when it last moved.
+    tab_glide: Option<(f32, Option<std::time::Instant>)>,
     /// Minimal mode: the pointer is at the top edge, so the window buttons show.
     peek: bool,
     /// What the sidebar shows for the document: contents or marks.
@@ -363,6 +366,7 @@ impl Workspace {
             tab_n: 0,
             pinned_n: 0,
             tab_snap: None,
+            tab_glide: None,
             peek: false,
             system: SystemInfo::default(),
             palette: None,
@@ -1318,19 +1322,97 @@ impl Workspace {
         } else {
             224.0
         };
-        let off = -f32::from(self.tab_scroll.offset().x);
+        // From where a glide under way is going, so quick clicks add up.
+        let off = self
+            .tab_glide
+            .map_or_else(|| -f32::from(self.tab_scroll.offset().x), |(to, _)| to);
         let page = (((view + 4.0) / step).floor() - 1.0).max(1.0) * step;
         let to = if right { off + page } else { off - page };
         let x = ((to / step).round() * step).clamp(0.0, max);
-        self.tab_scroll.set_offset(gpui::point(px(-x), px(0.0)));
+        self.glide_tabs_to(x, cx);
+    }
+
+    /// Move the strip to scroll offset `x`: gliding there when smooth
+    /// scrolling is on (Settings › Reading), at once otherwise.
+    fn glide_tabs_to(&mut self, x: f32, cx: &mut Context<Self>) {
+        let max = f32::from(self.tab_scroll.max_offset().width);
+        let x = x.clamp(0.0, max.max(0.0));
+        let st = Style::get(cx);
+        if st.smooth_scroll && st.animations {
+            let last = self.tab_glide.and_then(|(_, at)| at);
+            self.tab_glide = Some((x, last));
+        } else {
+            self.tab_scroll.set_offset(gpui::point(px(-x), px(0.0)));
+            self.tab_glide = None;
+        }
         self.tab_snap = None;
         cx.notify();
+    }
+
+    /// The wheel over the tab strip: a notch glides it about a tab's
+    /// width; a touchpad's exact movement moves it as it comes.
+    fn wheel_tabs(&mut self, delta: gpui::ScrollDelta, cx: &mut Context<Self>) {
+        match delta {
+            gpui::ScrollDelta::Lines(l) => {
+                // Down or right moves on to later tabs.
+                let lines = if l.x.abs() > l.y.abs() { l.x } else { -l.y };
+                let off = self
+                    .tab_glide
+                    .map_or_else(|| -f32::from(self.tab_scroll.offset().x), |(to, _)| to);
+                self.glide_tabs_to(off + lines * TAB_WHEEL_LINE, cx);
+            }
+            gpui::ScrollDelta::Pixels(p) => {
+                let d = if p.x.abs() > p.y.abs() { -p.x } else { -p.y };
+                let max = f32::from(self.tab_scroll.max_offset().width);
+                let off = -f32::from(self.tab_scroll.offset().x);
+                let x = (off + f32::from(d)).clamp(0.0, max.max(0.0));
+                self.tab_glide = None;
+                self.tab_snap = None;
+                self.tab_scroll.set_offset(gpui::point(px(-x), px(0.0)));
+                cx.notify();
+            }
+        }
+    }
+
+    /// One frame of the strip's glide: the same easing and frame pacing as
+    /// the pages' smooth scrolling.
+    fn tab_glide_step(&mut self, window: &Window) {
+        let Some((to, last)) = self.tab_glide else {
+            return;
+        };
+        let now = std::time::Instant::now();
+        let mut pace = crate::reader::GlidePace::shared();
+        let dt = pace.step_time(last.map(|at| (now - at).as_secs_f32()));
+        pace.share();
+        let off = -f32::from(self.tab_scroll.offset().x);
+        let left = to - off;
+        let mut step = left * (1.0 - (-dt / TAB_GLIDE_TIME).exp());
+        if step.abs() < 1.0 {
+            step = left.signum() * left.abs().min(1.0);
+        }
+        let x = off + step;
+        self.tab_scroll.set_offset(gpui::point(px(-x), px(0.0)));
+        if (to - x).abs() < 0.5 {
+            self.tab_glide = None;
+        } else {
+            self.tab_glide = Some((to, Some(now)));
+            window.request_animation_frame();
+        }
     }
 }
 
 /// The title bar's empty stretch that is always kept to drag the window by,
 /// however many tabs are open.
 const DRAG_MIN: f32 = 56.0;
+
+/// The tab strip glides 63 % of the way in this many seconds.
+const TAB_GLIDE_TIME: f32 = 0.07;
+/// How far a line of the mouse wheel moves the tab strip, in pixels (a
+/// notch, usually three lines, is about a tab).
+const TAB_WHEEL_LINE: f32 = 40.0;
+
+/// The width of each arrow beside an overflowing tab strip.
+const TAB_ARROW_W: f32 = 22.0;
 
 /// macOS draws its own close, minimise and zoom buttons at the window's top
 /// left (`lib.rs` places them in the title bar): what comes first in a top
@@ -1443,7 +1525,16 @@ impl Workspace {
         let squeezed = win_w - base - self.title_actions_width(st, false, cx) < 140.0;
         self.title_squeezed = squeezed;
         cx.set_global(TitleSqueezed(squeezed));
-        let fixed = base + self.title_actions_width(st, squeezed, cx);
+        // The strip's arrows (Settings › Tabs) sit beside it, not over it,
+        // once it overflows: last frame's overflow decides, and with them
+        // shown the strip stays overflowing, so they don't flicker.
+        let arrows = st.tab_arrows && self.tab_scroll.max_offset().width > px(0.5);
+        let arrows_w = if arrows {
+            2.0 * (TAB_ARROW_W + 4.0)
+        } else {
+            0.0
+        };
+        let fixed = base + arrows_w + self.title_actions_width(st, squeezed, cx);
         let room = (win_w - fixed - pinned_w).max(0.0);
         let crowded = n * 224.0 > room;
         // Crowded: a whole number of tabs fills the strip as the layout made
@@ -1465,6 +1556,8 @@ impl Workspace {
         } else {
             ((room - 4.0 * n) / n).clamp(120.0, 220.0)
         };
+        // The strip's arrows or the wheel: on towards where they're taking it.
+        self.tab_glide_step(window);
         let resized = (tab_w - self.tab_w).abs() > 0.5;
         if resized {
             // The strip's width settles after a resize: draw once more with
@@ -1510,6 +1603,7 @@ impl Workspace {
                     // A tab sliding in is narrower for a few frames and GPUI
                     // clamps the offset to that: hold it until it sticks.
                     self.tab_snap = Some((x, 30));
+                    self.tab_glide = None;
                 }
             }
             // The width moved this frame: line up again on the next one.
@@ -1610,7 +1704,9 @@ impl Workspace {
             } else {
                 tip
             };
-            let tab_icon = tab_icon_for(&r.path);
+            // A pinned tab shows a pin, as the sidebar's tab list does, so it
+            // reads as pinned and not just as a narrower tab.
+            let tab_icon = if is_pin { "pin" } else { tab_icon_for(&r.path) };
             let animate = self.booted
                 && st.animations
                 && self
@@ -1767,9 +1863,9 @@ impl Workspace {
                 })
                 .child(self.tabs.len().to_string())
         });
-        // Tabs hidden past an edge of the strip: that edge fades into the bar,
-        // with a hairline, so it reads as "more this way" rather than a tab
-        // cut off.
+        // Tabs hidden past an edge of the strip: that edge fades into the bar
+        // so it reads as "more this way" rather than a tab cut off. Without
+        // the arrows, a hairline marks the edge too.
         let (hidden_left, hidden_right) = {
             let max = f32::from(self.tab_scroll.max_offset().width);
             let off = -f32::from(self.tab_scroll.offset().x);
@@ -1786,51 +1882,43 @@ impl Workspace {
                 .absolute()
                 .top_0()
                 .bottom_0()
-                .w(px(36.0))
+                .w(px(28.0))
                 .map(|d| if left { d.left_0() } else { d.right_0() })
                 .bg(gpui::linear_gradient(
                     90.0,
                     gpui::linear_color_stop(from, 0.0),
                     gpui::linear_color_stop(to, 1.0),
                 ))
-                .child(
-                    div()
-                        .absolute()
-                        .top(px(8.0))
-                        .bottom(px(8.0))
-                        .w(px(1.0))
-                        .map(|d| if left { d.left_0() } else { d.right_0() })
-                        .bg(st.c(|c| c.line)),
-                )
-        };
-        // On each faded edge, an arrow that brings the hidden tabs that way
-        // into view: not everyone thinks to scroll a row of tabs.
-        let arrow = |left: bool, cx: &mut Context<Self>| {
-            div()
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .map(|d| {
-                    if left {
-                        d.left(px(2.0))
-                    } else {
-                        d.right(px(2.0))
-                    }
+                .when(!arrows, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .top(px(8.0))
+                            .bottom(px(8.0))
+                            .w(px(1.0))
+                            .map(|d| if left { d.left_0() } else { d.right_0() })
+                            .bg(st.c(|c| c.line)),
+                    )
                 })
+        };
+        // Either side of the strip (beside it, so hovering one never lights
+        // a tab under it), a plain chevron that pages the hidden tabs that
+        // way into view, the way Firefox does: quiet until hovered, dimmed
+        // once there's nothing more that way.
+        let arrow = |left: bool, cx: &mut Context<Self>| {
+            let more = if left { hidden_left } else { hidden_right };
+            crate::kbd::stop(div().id(if left { "tabs-left" } else { "tabs-right" }), st)
+                .flex_none()
+                .w(px(TAB_ARROW_W))
+                .h(st.px(|m| m.control_height))
                 .flex()
                 .items_center()
-                .child(
-                    crate::kbd::stop(div().id(if left { "tabs-left" } else { "tabs-right" }), st)
-                        .size(px(22.0))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(6.0))
-                        .bg(st.c(|c| c.bg))
-                        .border_1()
-                        .border_color(st.c(|c| c.line))
-                        .cursor_pointer()
-                        .hover(|d| d.bg(st.c(|c| c.bg).blend(st.hover_bg())))
+                .justify_center()
+                .rounded(st.px(|m| m.control_radius))
+                .when(more, |d| {
+                    d.cursor_pointer()
+                        .hover(|d| d.bg(st.hover_bg()))
+                        .active(|d| d.bg(st.ca(|c| c.text, 0.12)))
                         .tip(if left {
                             "Tabs to the left"
                         } else {
@@ -1840,16 +1928,20 @@ impl Workspace {
                             cx.stop_propagation();
                             ws.scroll_tabs(!left, cx)
                         }))
-                        .child(
-                            svg()
-                                .path(icon(if left {
-                                    "chevron-left"
-                                } else {
-                                    "chevron-right"
-                                }))
-                                .size(px(13.0))
-                                .text_color(st.c(|c| c.muted)),
-                        ),
+                })
+                .child(
+                    svg()
+                        .path(icon(if left {
+                            "chevron-left"
+                        } else {
+                            "chevron-right"
+                        }))
+                        .size(px(14.0))
+                        .text_color(if more {
+                            st.c(|c| c.muted)
+                        } else {
+                            st.ca(|c| c.muted, 0.35)
+                        }),
                 )
         };
         let strip = div()
@@ -1859,10 +1951,37 @@ impl Workspace {
             .min_w_0()
             .h_full()
             .child(strip)
-            .when(hidden_left, |d| d.child(fade(true)).child(arrow(true, cx)))
-            .when(hidden_right, |d| {
-                d.child(fade(false)).child(arrow(false, cx))
-            });
+            // The wheel over the strip glides it (`wheel_tabs`). Caught
+            // before the strip's own scrolling, which would jump.
+            .child(
+                gpui::canvas(|_, _, _| {}, {
+                    let ws = cx.entity().downgrade();
+                    move |bounds, _, window, _| {
+                        window.on_mouse_event(
+                            move |e: &gpui::ScrollWheelEvent, phase, _, cx: &mut gpui::App| {
+                                if phase != gpui::DispatchPhase::Capture
+                                    || !bounds.contains(&e.position)
+                                {
+                                    return;
+                                }
+                                if let Some(ws) = ws.upgrade() {
+                                    cx.stop_propagation();
+                                    ws.update(cx, |ws, cx| ws.wheel_tabs(e.delta, cx));
+                                }
+                            },
+                        );
+                    }
+                })
+                .absolute()
+                .inset_0(),
+            )
+            .when(hidden_left, |d| d.child(fade(true)))
+            .when(hidden_right, |d| d.child(fade(false)));
+        let (arrow_l, arrow_r) = if arrows {
+            (Some(arrow(true, cx)), Some(arrow(false, cx)))
+        } else {
+            (None, None)
+        };
         bar = bar
             // Pinned tabs: always in view, a hairline after them.
             .when(pinned > 0, |b| {
@@ -1875,7 +1994,9 @@ impl Workspace {
                         .bg(st.c(|c| c.line)),
                 )
             })
+            .children(arrow_l)
             .child(strip)
+            .children(arrow_r)
             // New tab (Settings › Appearance › Tabs): Home, with Open file…
             // and the recent books, or the Open dialog straight away. Not
             // when nothing is open: Home is all there is.

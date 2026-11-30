@@ -633,6 +633,16 @@ fn appearance(
                     .into_any_element(),
                 st,
             )).child(well_row(
+                "Show arrows when tabs don\u{2019}t fit",
+                "Arrows either side of the tabs that page the hidden ones into view.",
+                switch(
+                    "tab-arrows",
+                    st.tab_arrows,
+                    st,
+                    change(ws, |s: &mut Style| s.tab_arrows = !s.tab_arrows),
+                ),
+                st,
+            )).child(well_row(
                 "Show how many tabs are open",
                 "A small number at the right of the title bar.",
                 switch(

@@ -795,6 +795,10 @@ pub struct Settings {
     pub scroll_60hz: bool,
     /// How many tabs are open, as a small number in the title bar.
     pub tab_count: bool,
+    /// Arrows either side of the tab strip once it overflows, that page
+    /// the hidden tabs into view (Settings › Appearance › Tabs). On by
+    /// default.
+    pub tab_arrows: bool,
     /// File, Edit, View, Go, Tools and Help under the title bar
     /// (Settings › Appearance). Off unless asked for.
     pub menu_bar: bool,
@@ -944,6 +948,7 @@ impl Default for Settings {
             smooth_scroll: true,
             scroll_60hz: false,
             tab_count: false,
+            tab_arrows: true,
             menu_bar: false,
             read_aloud: ReadAloud::default(),
             home_layout: HomeLayout::Covers,
@@ -1032,6 +1037,7 @@ struct File {
     smooth_scroll: bool,
     scroll_60hz: bool,
     tab_count: bool,
+    tab_arrows: bool,
     menu_bar: bool,
     read_aloud: ReadAloud,
     home_layout: HomeLayout,
@@ -1169,6 +1175,7 @@ impl From<Settings> for File {
             smooth_scroll: s.smooth_scroll,
             scroll_60hz: s.scroll_60hz,
             tab_count: s.tab_count,
+            tab_arrows: s.tab_arrows,
             menu_bar: s.menu_bar,
             read_aloud: s.read_aloud,
             home_layout: s.home_layout,
@@ -1253,6 +1260,7 @@ impl Settings {
             smooth_scroll: f.smooth_scroll,
             scroll_60hz: f.scroll_60hz,
             tab_count: f.tab_count,
+            tab_arrows: f.tab_arrows,
             menu_bar: f.menu_bar,
             read_aloud: f.read_aloud.clamped(),
             home_layout: f.home_layout,
@@ -1400,6 +1408,7 @@ mod tests {
             smooth_scroll: false,
             scroll_60hz: true,
             tab_count: true,
+            tab_arrows: false,
             menu_bar: true,
             read_aloud: ReadAloud {
                 voice: "MSTTS_V110_enUS_ZiraM".into(),

@@ -60,6 +60,8 @@ pub struct Style {
     pub scroll_60hz: bool,
     /// The open-tab count in the title bar.
     pub tab_count: bool,
+    /// Arrows either side of the overflowing tab strip.
+    pub tab_arrows: bool,
     pub menu_bar: bool,
     pub read_aloud: crate::settings::ReadAloud,
     /// Home's layout (Settings › Home).
@@ -205,6 +207,7 @@ impl Style {
             smooth_scroll: s.smooth_scroll,
             scroll_60hz: s.scroll_60hz,
             tab_count: s.tab_count,
+            tab_arrows: s.tab_arrows,
             menu_bar: s.menu_bar,
             read_aloud: s.read_aloud.clone(),
             home_layout: s.home_layout,
@@ -319,6 +322,7 @@ impl Style {
             smooth_scroll: self.smooth_scroll,
             scroll_60hz: self.scroll_60hz,
             tab_count: self.tab_count,
+            tab_arrows: self.tab_arrows,
             menu_bar: self.menu_bar,
             read_aloud: self.read_aloud.clone(),
             home_layout: self.home_layout,

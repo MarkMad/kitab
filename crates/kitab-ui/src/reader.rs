@@ -278,7 +278,6 @@ pub struct Reader {
     hand_drag: Option<Point<Pixels>>,
     /// Middle-click scrolling, and which run of it is current.
     autoscroll: Option<crate::autoscroll::AutoScroll>,
-    autoscroll_serial: u64,
     back: Vec<usize>,
     forward: Vec<usize>,
     _subs: Vec<Subscription>,
@@ -406,8 +405,75 @@ pub struct Reader {
 struct Glide {
     /// Pixels still to scroll (down is positive).
     left: f32,
-    /// When the last step was taken.
-    at: std::time::Instant,
+    /// When the last step was taken; `None` until the first.
+    at: Option<std::time::Instant>,
+}
+
+/// The screen's frame period, learned from the glide's own frames (GPUI
+/// doesn't say what it is on Windows), so each step covers whole frames
+/// of it rather than the time since the last frame was built. That time
+/// wanders a millisecond or two either side of the screen's beat while the
+/// frames are shown on it, so steps of it made the motion shake (most
+/// visible on text). A first step is one frame: it used to count one
+/// 60 Hz frame, and on a faster screen jumped three times too far.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct GlidePace {
+    /// Seconds.
+    period: f32,
+    /// The last few frame intervals (seconds), oldest first: the period is
+    /// their median, so it settles within a frame or two and a frame built
+    /// early or late doesn't move it.
+    recent: [f32; GlidePace::KEEP],
+    n: usize,
+}
+
+impl Default for GlidePace {
+    fn default() -> Self {
+        GlidePace {
+            period: 1.0 / 60.0,
+            recent: [0.0; GlidePace::KEEP],
+            n: 0,
+        }
+    }
+}
+
+/// What every tab's glide and middle-click scrolling have learned.
+static GLIDE_PACE: std::sync::Mutex<Option<GlidePace>> = std::sync::Mutex::new(None);
+
+impl GlidePace {
+    const KEEP: usize = 9;
+
+    /// What the tabs have learned so far.
+    pub(crate) fn shared() -> Self {
+        GLIDE_PACE.lock().ok().and_then(|g| *g).unwrap_or_default()
+    }
+
+    pub(crate) fn share(self) {
+        if let Ok(mut g) = GLIDE_PACE.lock() {
+            *g = Some(self);
+        }
+    }
+
+    /// The time a step covers when `raw` seconds have gone by since the last
+    /// one (`None`: the first step).
+    pub(crate) fn step_time(&mut self, raw: Option<f32>) -> f32 {
+        let Some(raw) = raw.filter(|r| (0.002..0.1).contains(r)) else {
+            return self.period;
+        };
+        // A frame or more went by: one frame's share of it is a sample.
+        let frames = (raw / self.period).round().max(1.0);
+        if self.n == Self::KEEP {
+            self.recent.copy_within(1.., 0);
+            self.n -= 1;
+        }
+        self.recent[self.n] = raw / frames;
+        self.n += 1;
+        let mut sorted = self.recent;
+        let sorted = &mut sorted[..self.n];
+        sorted.sort_by(f32::total_cmp);
+        self.period = sorted[self.n / 2].clamp(1.0 / 360.0, 1.0 / 24.0);
+        ((raw / self.period).round().max(1.0) * self.period).min(0.05)
+    }
 }
 
 /// A pinch counts as over when the fingers have been still this long.
@@ -495,7 +561,6 @@ impl Reader {
             space_hand: None,
             hand_drag: None,
             autoscroll: None,
-            autoscroll_serial: 0,
             back: Vec::new(),
             forward: Vec::new(),
             _subs: vec![blur, find_sub],
@@ -1632,11 +1697,10 @@ impl Reader {
     fn glide_by(&mut self, dy: f32, cx: &mut Context<Self>) {
         let st = Style::get(cx);
         if st.smooth_scroll && st.animations {
+            // Its first step, on the very next frame, covers one frame.
             let glide = self.glide.get_or_insert(Glide {
                 left: 0.0,
-                // As if a frame had just gone by, so it moves on the very
-                // next frame.
-                at: std::time::Instant::now() - Duration::from_millis(16),
+                at: None,
             });
             glide.left += dy;
         } else {
@@ -1648,14 +1712,17 @@ impl Reader {
 
     /// One frame of smooth scrolling: cover a share of what is left that
     /// depends only on the time gone by (the same glide at 60 and 144 Hz),
-    /// fast at first and easing out; about 250 ms in all.
+    /// fast at first and easing out; about 250 ms in all. The time is
+    /// counted in the screen's frames ([`GlidePace`]).
     fn glide_step(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(glide) = self.glide.as_mut() else {
             return;
         };
         let now = std::time::Instant::now();
-        let dt = (now - glide.at).as_secs_f32().min(0.05);
-        glide.at = now;
+        let mut pace = GlidePace::shared();
+        let dt = pace.step_time(glide.at.map(|at| (now - at).as_secs_f32()));
+        pace.share();
+        glide.at = Some(now);
         let mut step = glide.left * (1.0 - (-dt / GLIDE_TIME).exp());
         if step.abs() < 1.0 {
             step = glide.left.signum() * glide.left.abs().min(1.0);
@@ -1691,48 +1758,48 @@ impl Reader {
         .detach();
     }
 
-    /// Start middle-click scrolling at `at`, or end it.
+    /// Start middle-click scrolling at `at`, or end it. It moves a little
+    /// at every frame the screen shows ([`Reader::autoscroll_step`]).
     fn toggle_autoscroll(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
-        if self.autoscroll.take().is_some() {
-            cx.notify();
+        if self.autoscroll.take().is_none() {
+            self.autoscroll = Some(crate::autoscroll::AutoScroll::new(at));
+        }
+        cx.notify();
+    }
+
+    /// One frame of middle-click scrolling: as far as its speed covers in
+    /// the screen's frames since the last one ([`GlidePace`]). It used to
+    /// move on a 16 ms timer, which Windows fires at 16 or 31 ms: jumps of
+    /// up to 60 px at an uneven beat, a judder on a fast screen.
+    fn autoscroll_step(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(a) = self.autoscroll.as_mut() else {
+            return;
+        };
+        let now = std::time::Instant::now();
+        let (speed, speed_x) = (a.step(), a.step_x());
+        if speed == 0.0 && speed_x == 0.0 {
+            // At the mark: still until the pointer moves (which draws a
+            // frame), so no frames are drawn for nothing.
+            a.last = None;
             return;
         }
-        self.autoscroll = Some(crate::autoscroll::AutoScroll::new(at));
-        self.autoscroll_serial += 1;
-        let serial = self.autoscroll_serial;
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(crate::autoscroll::TICK)
-                    .await;
-                let going = this
-                    .update(cx, |r, cx| {
-                        let Some(a) = r
-                            .autoscroll
-                            .as_ref()
-                            .filter(|_| r.autoscroll_serial == serial)
-                        else {
-                            return false;
-                        };
-                        let (step, step_x) = (a.step(), a.step_x());
-                        if step != 0.0 {
-                            r.list.scroll_by(px(step));
-                            r.scrolled = true;
-                            cx.notify();
-                        }
-                        if step_x != 0.0 {
-                            r.pan_by(step_x, cx);
-                        }
-                        true
-                    })
-                    .unwrap_or(false);
-                if !going {
-                    break;
-                }
-            }
-        })
-        .detach();
+        let mut pace = GlidePace::shared();
+        let dt = pace.step_time(a.last.map(|at| (now - at).as_secs_f32()));
+        pace.share();
+        a.last = Some(now);
+        let k = dt / crate::autoscroll::STEP_TIME;
+        if speed != 0.0 {
+            self.list.scroll_by(px(speed * k));
+            self.scrolled = true;
+        }
+        if speed_x != 0.0 {
+            self.pan_by(speed_x * k, cx);
+        }
+        if Style::get(cx).scroll_60hz {
+            self.glide_next_frame(cx);
+        } else {
+            window.request_animation_frame();
+        }
     }
 
     /// The password that opened the document, for tools that reopen the file.
@@ -2694,6 +2761,7 @@ impl Reader {
             return self.present_view(window, cx);
         }
         self.glide_step(window, cx);
+        self.autoscroll_step(window, cx);
         // Markdown's text units are collected afresh as the blocks draw.
         if self.md.is_some() {
             self.md_sel.units.borrow_mut().clear();
@@ -3017,6 +3085,7 @@ impl Reader {
                 r.editor_mouse_move(e, window, cx);
                 if let Some(a) = r.autoscroll.as_mut() {
                     a.moved(e.position, e.pressed_button == Some(MouseButton::Middle));
+                    cx.notify();
                 }
                 r.wake_dock(cx);
                 if let Some(last) = r.hand_drag {
@@ -3072,13 +3141,8 @@ impl Reader {
                         r.md_sel.dragging = false;
                     }
                 }
-                if r.dragging {
-                    if e.pressed_button == Some(MouseButton::Left) {
-                        r.seek_x(e.position.x, cx);
-                    } else {
-                        r.dragging = false;
-                    }
-                }
+                // The scrubber's drag is followed by the track itself
+                // (`track_element`), wherever the pointer goes.
                 if r.bar_grab.is_some() {
                     if e.pressed_button == Some(MouseButton::Left) {
                         r.bar_drag_to(e.position.y, cx);
@@ -3300,7 +3364,14 @@ impl Reader {
             } else {
                 (fraction * 100.0).round() as u32
             };
-            let read = div().child(format!("{percent} %")).into_any_element();
+            // As wide as "100 %" whatever it says, the number to the right,
+            // so the dock doesn't grow when it reaches 100.
+            let read = div()
+                .min_w(px(40.0))
+                .flex()
+                .justify_end()
+                .child(format!("{percent} %"))
+                .into_any_element();
             // Markdown has no pages: the same styles, in how far through it
             // you are, and the steppers move a screen at a time.
             return Some(match st.page_nav {
@@ -3322,7 +3393,17 @@ impl Reader {
                         .into_any_element(),
                 ],
                 PageNav::Counter => vec![read],
-                _ => vec![self.track_element(st, cx), read],
+                // The track comes first here: room before it, so the knob
+                // at 0 % (it sits half past the track's start) isn't
+                // against the dock's edge.
+                _ => vec![
+                    div()
+                        .pl(px(10.0))
+                        .pr(px(4.0))
+                        .child(self.track_element(st, cx))
+                        .into_any_element(),
+                    read,
+                ],
             });
         }
         let field = self.page_field(st, window, cx);
@@ -3505,11 +3586,49 @@ impl Reader {
                 }),
             )
             .child(
-                canvas(move |bounds, _, _| cell.set(Some(bounds)), |_, _, _, _| {})
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full(),
+                canvas(move |bounds, _, _| cell.set(Some(bounds)), {
+                    // A drag that starts on the track follows the pointer
+                    // anywhere in the window: the dock floats over the pages,
+                    // so the page area never saw the pointer move over it
+                    // and a drag did nothing (only clicks jumped).
+                    let this = cx.entity().downgrade();
+                    move |_, _, window, _| {
+                        let reader = this.clone();
+                        window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx: &mut App| {
+                            if phase != gpui::DispatchPhase::Bubble {
+                                return;
+                            }
+                            let Some(r) = reader.upgrade() else { return };
+                            if !r.read(cx).dragging {
+                                return;
+                            }
+                            r.update(cx, |r, cx| {
+                                if e.pressed_button == Some(MouseButton::Left) {
+                                    r.seek_x(e.position.x, cx);
+                                } else {
+                                    r.dragging = false;
+                                }
+                            });
+                        });
+                        let reader = this.clone();
+                        window.on_mouse_event(
+                            move |_: &gpui::MouseUpEvent, phase, _, cx: &mut App| {
+                                if phase != gpui::DispatchPhase::Bubble {
+                                    return;
+                                }
+                                if let Some(r) = reader.upgrade()
+                                    && r.read(cx).dragging
+                                {
+                                    r.update(cx, |r, _| r.dragging = false);
+                                }
+                            },
+                        );
+                    }
+                })
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
             )
             .child(
                 div()
@@ -3645,6 +3764,75 @@ mod page_field_tests {
 /// Whether an arrow key moves forward through the book.
 fn page_arrow_goes_forward(right: bool, right_to_left: bool) -> bool {
     right != right_to_left
+}
+
+#[cfg(test)]
+mod glide_pace_tests {
+    use super::GlidePace;
+
+    /// Frames built a little early or late around a 160 Hz beat (as
+    /// measured while scrolling: 7.8 ms, then 4.5 ms, ...).
+    fn jittery(n: usize) -> Vec<f32> {
+        let p = 1.0 / 160.0;
+        (0..n)
+            .map(|i| p + [0.0015, -0.0015, 0.0008, -0.0008, 0.0][i % 5])
+            .collect()
+    }
+
+    #[test]
+    fn it_learns_the_screen_and_steps_whole_frames_of_it() {
+        let mut pace = GlidePace::default();
+        for raw in jittery(60) {
+            pace.step_time(Some(raw));
+        }
+        assert!(
+            (pace.period - 1.0 / 160.0).abs() < 0.0003,
+            "{}",
+            pace.period
+        );
+        // Learned, every frame steps the same time however early or late it
+        // was built: the motion keeps to the screen's beat.
+        let steps: Vec<f32> = jittery(10)
+            .into_iter()
+            .map(|raw| pace.step_time(Some(raw)))
+            .collect();
+        let (lo, hi) = steps
+            .iter()
+            .fold((f32::MAX, 0.0f32), |(lo, hi), s| (lo.min(*s), hi.max(*s)));
+        assert!(hi - lo < 0.0003, "{steps:?}");
+        // A missed frame counts as two.
+        let two = pace.step_time(Some(2.0 / 160.0 + 0.001));
+        assert!((two - 2.0 / 160.0).abs() < 0.0005, "{two}");
+    }
+
+    #[test]
+    fn it_settles_on_a_fast_screen_within_a_few_frames() {
+        // From the 60 Hz guess: the first jittery 160 Hz frames put it close.
+        let mut pace = GlidePace::default();
+        for raw in jittery(3) {
+            pace.step_time(Some(raw));
+        }
+        let off = (pace.period * 160.0 - 1.0).abs();
+        assert!(off < 0.15, "{}", pace.period);
+        // At 60 frames a second on a 160 Hz screen (every third frame).
+        let mut pace = GlidePace::default();
+        for _ in 0..5 {
+            pace.step_time(Some(3.0 / 160.0));
+        }
+        let step = pace.step_time(Some(3.0 / 160.0 + 0.0008));
+        assert!((step - 3.0 / 160.0).abs() < 0.001, "{step}");
+    }
+
+    #[test]
+    fn the_first_step_is_one_frame() {
+        let mut pace = GlidePace {
+            period: 1.0 / 160.0,
+            ..GlidePace::default()
+        };
+        assert_eq!(pace.step_time(None), 1.0 / 160.0);
+        // A long pause (the window was hidden) is capped, not a jump.
+        assert!(pace.step_time(Some(5.0)) <= 0.05);
+    }
 }
 
 #[cfg(test)]

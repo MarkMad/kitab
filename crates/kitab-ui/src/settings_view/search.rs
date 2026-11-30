@@ -53,6 +53,11 @@ const INDEX: &[(Section, &str, &str)] = &[
     ),
     (
         Section::Appearance,
+        "Show arrows when tabs don\u{2019}t fit",
+        "tab scroll arrows chevron overflow left right buttons",
+    ),
+    (
+        Section::Appearance,
         "Show how many tabs are open",
         "tab count number badge",
     ),

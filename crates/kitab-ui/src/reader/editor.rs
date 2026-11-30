@@ -141,15 +141,17 @@ impl Editor {
     /// [`LINE_H`] by a fraction of a pixel (rows snap to whole screen
     /// pixels), which adds up over hundreds of lines; clicks use this so
     /// they land on the line under the pointer all the way down the file.
+    /// The list's contents include its padding under the last line
+    /// ([`REVEAL_MARGIN`]): left in, every line read a little tall and a
+    /// click a few hundred lines down landed on the line above.
     fn line_h(&self) -> f32 {
-        let count = self.buf.line_count().max(1) as f32;
-        self.scroll
+        let contents = self
+            .scroll
             .0
             .borrow()
             .last_item_size
-            .map(|s| f32::from(s.contents.height) / count)
-            .filter(|h| *h > 1.0)
-            .unwrap_or(LINE_H)
+            .map(|s| f32::from(s.contents.height));
+        line_height(contents, self.buf.line_count())
     }
 
     /// Up and down: (how far scrolled, the furthest it goes, the view's
@@ -303,6 +305,33 @@ fn line_at_block(lines: &[usize], total: usize, ix: usize, frac: f32) -> f32 {
 /// The block the source line `line` belongs to.
 fn block_of_line(lines: &[usize], line: usize) -> usize {
     lines.partition_point(|&l| l <= line).saturating_sub(1)
+}
+
+/// One line's height from the list's laid-out contents (`None` before the
+/// first layout): its lines plus the [`REVEAL_MARGIN`] padding under them.
+fn line_height(contents: Option<f32>, lines: usize) -> f32 {
+    let count = lines.max(1) as f32;
+    contents
+        .map(|h| (h - REVEAL_MARGIN) / count)
+        .filter(|h| *h > 1.0)
+        .unwrap_or(LINE_H)
+}
+
+#[cfg(test)]
+mod line_height_tests {
+    use super::*;
+
+    #[test]
+    fn the_padding_under_the_last_line_is_not_shared_out_to_the_lines() {
+        // 400 lines of 22.4 px (snapped rows) and the padding.
+        let h = line_height(Some(400.0 * 22.4 + REVEAL_MARGIN), 400);
+        assert!((h - 22.4).abs() < 1e-3, "{h}");
+        // A click on line 320's middle lands on line 320.
+        let y = 320.5 * 22.4;
+        assert_eq!((y / h).floor() as usize, 320);
+        // Before the first layout: the nominal height.
+        assert_eq!(line_height(None, 400), LINE_H);
+    }
 }
 
 #[cfg(test)]

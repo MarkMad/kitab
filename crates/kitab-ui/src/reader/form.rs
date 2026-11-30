@@ -407,8 +407,14 @@ impl Reader {
                     .w(px(r.w))
                     .h(px(r.h))
                     .rounded(px(2.0))
-                    .bg(accent.opacity(0.07))
-                    .hover(|d| d.bg(accent.opacity(0.16)))
+                    // A faint outline as well as the tint: a form that
+                    // draws no boxes of its own (plain white where its
+                    // fields are) still shows where to fill in, and one
+                    // that does barely changes.
+                    .border_1()
+                    .border_color(accent.opacity(0.28))
+                    .bg(accent.opacity(0.06))
+                    .hover(|d| d.bg(accent.opacity(0.14)).border_color(accent.opacity(0.5)))
                     .cursor(if text {
                         CursorStyle::IBeam
                     } else {
