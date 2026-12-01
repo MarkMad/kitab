@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-12-01
+
+Home's shelves sort the way you want, by title, file name or date, and cards can show file names. A collection made from a folder now keeps in step with it. And Settings › Advanced backs up your settings and library to one file, ready to restore after a reinstall or on a new computer.
+
 ### Added
 - **Sort any shelf** ([#39](https://github.com/t21dev/kitab/issues/39)): All, Favourites, In progress, Finished and each collection have a sort button on the right of Home's shelf row: Recently opened, Title, File name, Recently added or Recently changed. Each shelf remembers its own; numbers sort as numbers ("Part 2" before "Part 10").
 - **Show file names** (Settings › Home): cards on Home name each book by its file name instead of the title inside it, in Covers and List.
