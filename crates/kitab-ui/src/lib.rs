@@ -187,7 +187,8 @@ pub(crate) fn fire_first_paint(window: &mut gpui::Window, cx: &mut gpui::App) {
 }
 pub use icons::Assets;
 pub use library::{
-    CollectionInfo, Library, LibraryHit, NoLibrary, RecentItem, SessionTab, ShelfKind, StatsView,
+    CollectionInfo, Library, LibraryHit, NoLibrary, RecentItem, RestoreInfo, SessionTab, ShelfKind,
+    ShelfSort, StatsView, SyncReport,
 };
 pub use settings::Settings;
 pub use style::Style;

@@ -7,6 +7,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod adapters;
+mod backup;
 mod print_cli;
 
 use gpui::{AppContext, Application};
@@ -132,6 +133,11 @@ fn main() {
         kitab_os::instance::Claim::Primary(listener) => listener,
     };
 
+    // A backup restored last time (Settings › Advanced) moves in now, before
+    // settings.json or the library is read (GitHub #40).
+    if let Some(dir) = kitab_os::data_dir() {
+        backup::apply_pending(&dir);
+    }
     let settings_path = kitab_os::data_dir().map(|d| d.join("settings.json"));
     let settings = settings_path
         .as_ref()

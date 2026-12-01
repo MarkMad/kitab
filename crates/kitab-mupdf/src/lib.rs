@@ -73,6 +73,19 @@ use kitab_core::{
 
 pub use doc::{MAX_PAGES, MAX_PIXELS, MAX_SIDE_PX, REFLOW_EM, REFLOW_H, REFLOW_W, ink_ratio};
 
+/// Every entry of the ZIP at `path`, unpacked, each at most `max` bytes;
+/// `None` if it isn't a ZIP this reader understands or an entry is too big.
+/// Kitab's own backups (GitHub #40) are read with it.
+pub fn zip_entries(path: &Path, max: u64) -> Option<Vec<(String, Vec<u8>)>> {
+    let mut zip = zip::Zip::open_path(path)?;
+    let names: Vec<String> = zip.entries.iter().map(|e| e.name.clone()).collect();
+    let mut out = Vec::with_capacity(names.len());
+    for (ix, name) in names.into_iter().enumerate() {
+        out.push((name, zip.read_at(ix, max)?));
+    }
+    Some(out)
+}
+
 /// MuPDF's resource store limit (`FZ_STORE_DEFAULT`), shared by all workers.
 pub const STORE_LIMIT_BYTES: usize = 256 << 20;
 

@@ -224,6 +224,11 @@ const INDEX: &[(Section, &str, &str)] = &[
         "home progress bar percent read hide covers list",
     ),
     (
+        Section::Home,
+        "Show file names",
+        "home file name filename title display card label",
+    ),
+    (
         Section::Library,
         "Watched folders",
         "folder scan library add",

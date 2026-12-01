@@ -3390,6 +3390,7 @@ impl Workspace {
         st: &Style,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let item = st.as_shown(item);
         let path = item.path.clone();
         let menu_path = item.path.clone();
         div()
@@ -3530,6 +3531,7 @@ impl Workspace {
         st: &Style,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let item = st.as_shown(item);
         let path = item.path.clone();
         let menu_path = item.path.clone();
         let missing = item.missing;
@@ -3637,6 +3639,7 @@ impl Workspace {
         st: &Style,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let item = st.as_shown(item);
         let path = item.path.clone();
         let menu_path = item.path.clone();
         let missing = item.missing;
@@ -6756,9 +6759,17 @@ impl Workspace {
                 return;
             };
             let target = to.clone();
+            let lib = library.clone();
             let moved = cx
-                .background_spawn(async move { library.relocate(&from, &target) })
+                .background_spawn(async move {
+                    let moved = lib.relocate(&from, &target);
+                    // Its folder may have moved with it (a new drive
+                    // letter, a restored backup): the others in it too?
+                    let others = moved.then(|| lib.moved_with(&from, &target)).flatten();
+                    (moved, others)
+                })
                 .await;
+            let (moved, others) = moved;
             let _ = handle.update(cx, |_, window, cx| {
                 let _ = this.update(cx, |ws, cx| {
                     if !moved {
@@ -6772,6 +6783,46 @@ impl Workspace {
                     ws.refresh_recent(cx);
                     ws.open_tab(to, window, cx);
                 });
+            });
+            let Some((old, new, n)) = others else { return };
+            let Ok(answer) = handle.update(cx, |_, window, cx| {
+                window.prompt(
+                    gpui::PromptLevel::Info,
+                    &if n == 1 {
+                        "1 more missing file is in the new place too. Update it?".to_string()
+                    } else {
+                        format!("{n} more missing files are in the new place too. Update them?")
+                    },
+                    Some(&format!(
+                        "It looks like {} moved to {}. Their reading places, bookmarks and notes follow them.",
+                        old.display(),
+                        new.display()
+                    )),
+                    &["Update", "Not now"],
+                    cx,
+                )
+            }) else {
+                return;
+            };
+            if answer.await.ok() != Some(0) {
+                return;
+            }
+            let updated = cx
+                .background_spawn(async move { library.move_folder(&old, &new) })
+                .await;
+            let _ = this.update(cx, |ws, cx| {
+                ws.toast(
+                    if updated == 1 {
+                        "Updated 1 more file.".to_string()
+                    } else {
+                        format!("Updated {updated} more files.")
+                    },
+                    false,
+                    None,
+                    cx,
+                );
+                ws.refresh_recent(cx);
+                ws.refresh_shelves(cx);
             });
         })
         .detach();

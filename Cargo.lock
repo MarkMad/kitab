@@ -3506,6 +3506,7 @@ name = "kitab"
 version = "1.9.0"
 dependencies = [
  "embed-resource",
+ "flate2",
  "gpui",
  "kitab-cli",
  "kitab-core",
@@ -3518,6 +3519,7 @@ dependencies = [
  "kitab-thumb",
  "kitab-ui",
  "log",
+ "serde_json",
  "smol",
 ]
 

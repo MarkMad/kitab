@@ -227,7 +227,9 @@ Kitab is a document reader, so it leaves image files to your image viewer.
 
 **Library**
 - Home shows your books as covers or a list, on shelves: Recent, All, Favourites, In progress, Finished and your own collections
-- Watched folders bring in every document they hold; + From folder makes a collection of one folder's documents
+- Watched folders bring in every document they hold; + From folder makes a collection of one folder's documents that keeps in step with it
+- Sort each shelf by when you opened, added or changed a book, by title or by file name; show file names instead of titles
+- Back up your settings and library to one file, and restore it after a reinstall or on a new computer
 - At the end of a book, go on to the next file in its folder
 - Library search finds words inside every document you've opened, and books by title, author or file name
 - Reading stats: time read today and this week, your streak, and a bar per day

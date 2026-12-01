@@ -1854,6 +1854,17 @@ fn home_section(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
                         change(ws, |s: &mut Style| s.home_progress = !s.home_progress),
                     ),
                     st,
+                ))
+                .child(well_row(
+                    "Show file names",
+                    "Name each book by its file name instead of the title inside it, in Covers and List.",
+                    switch(
+                        "home-file-names",
+                        st.home_file_names,
+                        st,
+                        change(ws, |s: &mut Style| s.home_file_names = !s.home_file_names),
+                    ),
+                    st,
                 )),
             st,
         ))

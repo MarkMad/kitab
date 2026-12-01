@@ -577,6 +577,124 @@ impl Workspace {
         .detach();
     }
 
+    /// Advanced › Back up (GitHub #40): pick where, then write the backup.
+    pub(crate) fn back_up(&mut self, cx: &mut Context<Self>) {
+        if self.system.backup_busy {
+            return;
+        }
+        let dir = dirs_documents();
+        let name = format!("Kitab backup {}.zip", kitab_os::local_today());
+        let rx = cx.prompt_for_new_path(&dir, Some(&name));
+        let library = self.library.clone();
+        cx.spawn(async move |this, cx| {
+            let picked = rx.await;
+            if matches!(picked, Ok(Err(_)) | Err(_)) {
+                let _ = this.update(cx, |ws, cx| ws.picker_failed(cx));
+            }
+            let Ok(Ok(Some(mut out))) = picked else {
+                return;
+            };
+            if out.extension().is_none() {
+                out.set_extension("zip");
+            }
+            let _ = this.update(cx, |ws, cx| {
+                ws.system.backup_busy = true;
+                cx.notify();
+            });
+            let target = out.clone();
+            let done = cx
+                .background_spawn(async move { library.back_up(&target) })
+                .await;
+            let _ = this.update(cx, |ws, cx| {
+                ws.system.backup_busy = false;
+                match done {
+                    Ok(()) => {
+                        let name = out
+                            .file_name()
+                            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                        ws.toast(format!("Backed up to {name}."), false, None, cx);
+                    }
+                    Err(e) => ws.toast(e, true, None, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Advanced › Restore: pick a backup, check it and get it ready for the
+    /// next start.
+    pub(crate) fn restore_backup(&mut self, cx: &mut Context<Self>) {
+        if self.system.backup_busy {
+            return;
+        }
+        let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Restore".into()),
+        });
+        let library = self.library.clone();
+        cx.spawn(async move |this, cx| {
+            let picked = rx.await;
+            if matches!(picked, Ok(Err(_)) | Err(_)) {
+                let _ = this.update(cx, |ws, cx| ws.picker_failed(cx));
+            }
+            let Ok(Ok(Some(mut picked))) = picked else {
+                return;
+            };
+            let Some(from) = picked.pop() else { return };
+            let _ = this.update(cx, |ws, cx| {
+                ws.system.backup_busy = true;
+                cx.notify();
+            });
+            let staged = cx
+                .background_spawn(async move { library.stage_restore(&from) })
+                .await;
+            let _ = this.update(cx, |ws, cx| {
+                ws.system.backup_busy = false;
+                match staged {
+                    Ok(info) => {
+                        ws.system.restore_ready = Some(info);
+                        ws.toast(
+                            "The backup is ready. Quit Kitab and open it again to finish restoring.",
+                            false,
+                            None,
+                            cx,
+                        );
+                    }
+                    Err(e) => ws.toast(e, true, None, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Advanced › Restore is ready › Cancel.
+    pub(crate) fn cancel_restore(&mut self, cx: &mut Context<Self>) {
+        self.system.restore_ready = None;
+        let library = self.library.clone();
+        cx.background_spawn(async move { library.cancel_restore() })
+            .detach();
+        cx.notify();
+    }
+
+    /// Advanced › Restore is ready › Quit now: as Quit does (asking about
+    /// unsaved changes first). The restore happens at the next start.
+    pub(crate) fn quit_for_restore(&mut self, cx: &mut Context<Self>) {
+        cx.defer(|cx| {
+            if let Some(w) = cx
+                .active_window()
+                .or_else(|| cx.windows().into_iter().next())
+            {
+                let _ = w.update(cx, |_, window, cx| {
+                    window.dispatch_action(Box::new(super::menu_bar::Quit), cx);
+                });
+            }
+        });
+    }
+
     /// Advanced › Data folder: show it in the file manager.
     pub(crate) fn open_data_folder(&mut self, cx: &mut Context<Self>) {
         if let Some(dir) = kitab_os::data_dir() {
@@ -1113,4 +1231,14 @@ impl Workspace {
             cx,
         ))
     }
+}
+
+/// Where a new backup is offered: Documents, else the home folder.
+fn dirs_documents() -> std::path::PathBuf {
+    let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    let home = std::env::var_os(var)
+        .map(std::path::PathBuf::from)
+        .unwrap_or_default();
+    let docs = home.join("Documents");
+    if docs.is_dir() { docs } else { home }
 }

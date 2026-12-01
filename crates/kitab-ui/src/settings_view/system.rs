@@ -36,6 +36,10 @@ pub struct SystemInfo {
     pub confirm_unwatch: Option<std::path::PathBuf>,
     /// Restore default settings is waiting for its confirmation.
     pub confirm_reset: bool,
+    /// A backup being written or read (GitHub #40).
+    pub backup_busy: bool,
+    /// A restore is ready and happens at the next start.
+    pub restore_ready: Option<crate::library::RestoreInfo>,
     /// The `kitab` command in terminals; loaded when Advanced opens.
     pub cli: Option<CliStatus>,
 }
@@ -709,6 +713,7 @@ pub(super) fn advanced(ws: &WeakEntity<Workspace>, info: &SystemInfo, st: &Style
             st,
         ))
         .child(command_line(ws, info, st))
+        .child(backup_group(ws, info, st))
         .child(group(
             "Library database",
             None,
@@ -731,6 +736,95 @@ pub(super) fn advanced(ws: &WeakEntity<Workspace>, info: &SystemInfo, st: &Style
             st,
         ))
         .into_any_element()
+}
+
+/// Advanced › Backup (GitHub #40): Kitab's data in one file, and back.
+fn backup_group(ws: &WeakEntity<Workspace>, info: &SystemInfo, st: &Style) -> AnyElement {
+    let busy = info.backup_busy;
+    let restore_row = match &info.restore_ready {
+        Some(r) => {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+            let days = (now - r.created_ms).max(0) / 86_400_000;
+            let when = match days {
+                0 => "today".to_string(),
+                1 => "yesterday".to_string(),
+                n => format!("{n} days ago"),
+            };
+            let docs = if r.documents == 1 {
+                "1 document".to_string()
+            } else {
+                format!("{} documents", r.documents)
+            };
+            let home = if r.moved_home {
+                " Paths in your old home folder now point to this one."
+            } else {
+                ""
+            };
+            icon_row(
+                Some("history"),
+                "Restore is ready",
+                &format!(
+                    "A backup made {when} by Kitab {}, with {docs}.{home} It replaces your settings and library when Kitab next opens; the current ones are kept in the data folder under before-restore.",
+                    r.version
+                ),
+                div()
+                    .flex()
+                    .gap(px(8.0))
+                    .child(button(
+                        "restore-cancel",
+                        "Cancel",
+                        false,
+                        st,
+                        act(ws, |ws, cx| ws.cancel_restore(cx)),
+                    ))
+                    .child(button(
+                        "restore-quit",
+                        "Quit now",
+                        false,
+                        st,
+                        act(ws, |ws, cx| ws.quit_for_restore(cx)),
+                    ))
+                    .into_any_element(),
+                st,
+            )
+        }
+        None => icon_row(
+            Some("history"),
+            "Restore from a backup",
+            "Bring back the settings and library from a backup file. It replaces what's here the next time Kitab opens.",
+            button(
+                "restore-pick",
+                "Restore…",
+                false,
+                st,
+                act(ws, |ws, cx| ws.restore_backup(cx)),
+            ),
+            st,
+        ),
+    };
+    group(
+        "Backup",
+        Some("Keep a copy somewhere safe, for after you reinstall or move to a new computer."),
+        rows(vec![
+            icon_row(
+                Some("download"),
+                "Back up Kitab",
+                "Your settings, shortcuts, library, collections, reading places, bookmarks, notes and trusted certificates, in one file. Your documents themselves aren't in it.",
+                button(
+                    "backup-make",
+                    if busy { "Working…" } else { "Back up…" },
+                    false,
+                    st,
+                    act(ws, |ws, cx| ws.back_up(cx)),
+                ),
+                st,
+            ),
+            restore_row,
+        ]),
+        st,
+    )
 }
 
 /// Advanced › Command line: the `kitab` command for terminals and AI agents.

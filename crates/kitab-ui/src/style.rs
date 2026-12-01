@@ -71,6 +71,10 @@ pub struct Style {
     pub home_continue: bool,
     /// Reading progress bars on Home (Settings › Home).
     pub home_progress: bool,
+    /// Cards show file names, not titles (Settings › Home).
+    pub home_file_names: bool,
+    /// Each shelf's order; shared, so copying the style doesn't copy it.
+    pub shelf_sort: std::sync::Arc<std::collections::BTreeMap<String, String>>,
     /// Interface size in percent (Settings › Appearance).
     pub ui_scale: u16,
     pub toast_at: crate::settings::ToastAt,
@@ -229,6 +233,8 @@ impl Style {
             home_stats: s.home_stats,
             home_continue: s.home_continue,
             home_progress: s.home_progress,
+            home_file_names: s.home_file_names,
+            shelf_sort: std::sync::Arc::new(s.shelf_sort.clone()),
             ui_scale: s.ui_scale,
             toast_at: s.toast_at,
             md_face: s.md_face,
@@ -346,6 +352,8 @@ impl Style {
             home_stats: self.home_stats,
             home_continue: self.home_continue,
             home_progress: self.home_progress,
+            home_file_names: self.home_file_names,
+            shelf_sort: (*self.shelf_sort).clone(),
             ui_scale: self.ui_scale,
             toast_at: self.toast_at,
             md_face: self.md_face,
@@ -484,6 +492,33 @@ pub fn hsla(c: kitab_theme::Rgba) -> Hsla {
         a: c.a,
     }
     .into()
+}
+
+impl Style {
+    /// How `kind` is ordered (GitHub #39).
+    pub fn shelf_sort(&self, kind: crate::library::ShelfKind) -> crate::library::ShelfSort {
+        kind.sort_key()
+            .and_then(|k| self.shelf_sort.get(&k))
+            .map_or_else(Default::default, |id| {
+                crate::library::ShelfSort::from_id(id)
+            })
+    }
+
+    /// A Home card's item as shown: with Settings › Home › Show file
+    /// names, its file name is the title, and a line under it that was
+    /// only the file name goes.
+    pub fn as_shown(&self, mut item: crate::library::RecentItem) -> crate::library::RecentItem {
+        if self.home_file_names
+            && let Some(name) = item.path.file_name()
+        {
+            let name = name.to_string_lossy().into_owned();
+            if item.author.as_deref() == Some(name.as_str()) {
+                item.author = None;
+            }
+            item.title = name;
+        }
+        item
+    }
 }
 
 #[cfg(test)]

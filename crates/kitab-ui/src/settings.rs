@@ -811,6 +811,12 @@ pub struct Settings {
     pub home_continue: bool,
     /// The reading progress bar under each book on Home (covers and list).
     pub home_progress: bool,
+    /// Cards on Home show the file name instead of the document's title
+    /// (GitHub #39).
+    pub home_file_names: bool,
+    /// Each shelf's order (GitHub #39): a `ShelfKind::sort_key` to a
+    /// `ShelfSort::id`. Shelves not in it are most recently opened first.
+    pub shelf_sort: std::collections::BTreeMap<String, String>,
     /// Interface size, in percent of the system's scaling (100 = as is).
     pub ui_scale: u16,
     /// Where messages appear.
@@ -961,6 +967,8 @@ impl Default for Settings {
             home_stats: true,
             home_continue: true,
             home_progress: true,
+            home_file_names: false,
+            shelf_sort: Default::default(),
             ui_scale: 100,
             toast_at: ToastAt::TopCenter,
             md_face: MdFace::System,
@@ -1052,6 +1060,10 @@ struct File {
     home_stats: bool,
     home_continue: bool,
     home_progress: bool,
+    /// Newer than 1.9.0, like `md_font`: an older Kitab ignores them.
+    home_file_names: bool,
+    /// Strings, not an enum: a sort a newer Kitab adds can't fail the file.
+    shelf_sort: std::collections::BTreeMap<String, String>,
     ui_scale: u16,
     toast_at: ToastAt,
     md_face: MdFace,
@@ -1198,6 +1210,8 @@ impl From<Settings> for File {
             home_stats: s.home_stats,
             home_continue: s.home_continue,
             home_progress: s.home_progress,
+            home_file_names: s.home_file_names,
+            shelf_sort: s.shelf_sort,
             ui_scale: s.ui_scale,
             toast_at: s.toast_at,
             md_face: s.md_face,
@@ -1285,6 +1299,8 @@ impl Settings {
             home_stats: f.home_stats,
             home_continue: f.home_continue,
             home_progress: f.home_progress,
+            home_file_names: f.home_file_names,
+            shelf_sort: f.shelf_sort,
             ui_scale: if UI_SCALES.contains(&f.ui_scale) {
                 f.ui_scale
             } else {
@@ -1445,6 +1461,8 @@ mod tests {
             home_stats: false,
             home_continue: false,
             home_progress: false,
+            home_file_names: true,
+            shelf_sort: [("all".to_string(), "title".to_string())].into(),
             ui_scale: 125,
             toast_at: ToastAt::BottomRight,
             md_face: MdFace::Mono,
@@ -1503,6 +1521,25 @@ mod tests {
         let s = Settings::from_json(r#"{"book_text_size": 1}"#).expect("parses");
         assert_eq!(s.book_text, kitab_core::BookLayout::EM_MIN);
         assert_eq!(Settings::default().book_text, BOOK_TEXT_DEFAULT);
+    }
+
+    #[test]
+    fn shelf_sorts_from_a_newer_kitab_fall_back() {
+        use crate::library::{ShelfKind, ShelfSort};
+        let s = Settings::from_json(
+            r#"{"shelf_sort": {"all": "title", "collection-3": "by-colour"}, "home_file_names": true}"#,
+        )
+        .expect("an unknown sort doesn't fail the file");
+        assert!(s.home_file_names);
+        assert_eq!(s.shelf_sort.get("all").map(String::as_str), Some("title"));
+        assert_eq!(ShelfSort::from_id("title"), ShelfSort::Title);
+        assert_eq!(ShelfSort::from_id("by-colour"), ShelfSort::Opened);
+        assert_eq!(ShelfKind::Recent.sort_key(), None);
+        assert_eq!(
+            ShelfKind::Collection(3).sort_key().as_deref(),
+            Some("collection-3")
+        );
+        assert!(!Settings::default().home_file_names);
     }
 
     #[test]
