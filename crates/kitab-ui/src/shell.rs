@@ -853,6 +853,19 @@ impl Workspace {
                     ReaderEvent::ContextMenu(at) => this.page_menu(reader.clone(), *at, window, cx),
                     ReaderEvent::MoreMenu(at) => this.more_menu(Some(*at), window, cx),
                     ReaderEvent::TypeMenu(at) => this.type_menu(reader.clone(), *at, window, cx),
+                    ReaderEvent::ToggleDock => this.toggle_dock(cx),
+                    ReaderEvent::TextSize(step) => {
+                        let step = *step;
+                        this.change_style(
+                            &move |s: &mut Style| {
+                                s.text_size = (s.text_size.round() + step).clamp(
+                                    crate::settings::TEXT_SIZE_MIN,
+                                    crate::settings::TEXT_SIZE_MAX,
+                                );
+                            },
+                            cx,
+                        );
+                    }
                     ReaderEvent::SpeechMenu(at) => {
                         this.speech_menu(reader.clone(), *at, window, cx)
                     }
@@ -1691,6 +1704,9 @@ impl Workspace {
             let side = !on && self.tools.split.as_ref() == Some(tab);
             let r = tab.read(cx);
             let title = r.title();
+            // Unsaved: a dot where the close button sits, the close button
+            // again under the pointer (as code editors show it).
+            let dirty = r.has_unsaved_edits();
             // The whole file name (the tab truncates it), and the document's
             // own title when it has a readable one.
             let name = r.path.file_name().map(|n| n.to_string_lossy().to_string());
@@ -1790,7 +1806,7 @@ impl Workspace {
                         .justify_center()
                         .rounded(px(5.0))
                         .invisible()
-                        .when(on, |d| d.visible())
+                        .when(on || dirty, |d| d.visible())
                         .when((crowded || is_pin) && !on, |d| {
                             d.absolute().right(px(4.0)).bg(st.c(|c| c.bg))
                         })
@@ -1807,16 +1823,23 @@ impl Workspace {
                             }
                         })
                         .hover(|d| d.bg(st.hover_bg()))
-                        .tip("Close tab  Ctrl+W")
+                        .tip(if dirty {
+                            "Unsaved changes · Close tab  Ctrl+W"
+                        } else {
+                            "Close tab  Ctrl+W"
+                        })
                         .on_click(cx.listener(move |ws, _, window, cx| {
                             cx.stop_propagation();
                             ws.close_tab(ix, window, cx)
                         }))
+                        .relative()
+                        .children(dirty.then(|| unsaved_dot("tab", st)))
                         .child(
                             svg()
                                 .path(icon("close"))
                                 .size(px(11.0))
-                                .text_color(st.c(|c| c.faint)),
+                                .text_color(st.c(|c| c.faint))
+                                .when(dirty, |d| d.invisible().group_hover("tab", |d| d.visible())),
                         ),
                 );
             if is_pin {
@@ -2982,6 +3005,7 @@ impl Workspace {
             let side = !on && self.tools.split.as_ref() == Some(tab);
             let r = tab.read(cx);
             let title = r.title();
+            let vdirty = r.has_unsaved_edits();
             let where_ = (r.status == crate::reader::Status::Open)
                 .then(|| format!("{}/{}", r.current_page() + 1, r.page_count()));
             list = list.child(
@@ -3049,7 +3073,9 @@ impl Workspace {
                             .justify_center()
                             .rounded(px(5.0))
                             .invisible()
+                            .when(vdirty, |d| d.visible())
                             .group_hover("vtab", |d| d.visible())
+                            .children(vdirty.then(|| unsaved_dot("vtab", st)))
                             .hover(|d| d.bg(st.c(|c| c.raised)))
                             .tip("Close tab  Ctrl+W")
                             .on_click(cx.listener(move |ws, _, window, cx| {
@@ -3060,7 +3086,10 @@ impl Workspace {
                                 svg()
                                     .path(icon("close"))
                                     .size(px(11.0))
-                                    .text_color(st.c(|c| c.faint)),
+                                    .text_color(st.c(|c| c.faint))
+                                    .when(vdirty, |d| {
+                                        d.invisible().group_hover("vtab", |d| d.visible())
+                                    }),
                             ),
                     ),
             );
@@ -4090,8 +4119,11 @@ impl Workspace {
         let title_bar = (!side_tabs && st.shows_tabs()).then(|| self.title_bar(&st, window, cx));
         // Under the title bar, and away with it in focus mode.
         let menu_bar = title_bar.as_ref().and_then(|_| self.menu_bar(&st, cx));
-        let show_sidebar =
-            (self.sidebar && st.shows_sidebar()) || (st.minimal && self.focus_sidebar);
+        // A data or text file in its editor has no contents or pages to
+        // list: no sidebar (unless the tabs live in it).
+        let code_tab = self.active_reader().is_some_and(|r| r.read(cx).is_code());
+        let show_sidebar = !(code_tab && !side_tabs)
+            && ((self.sidebar && st.shows_sidebar()) || (st.minimal && self.focus_sidebar));
         let body = match self.active_reader().cloned() {
             Some(reader) => {
                 // Split view: the other document beside this one; a click there
@@ -4351,15 +4383,7 @@ impl Workspace {
                     cx,
                 );
             }))
-            .on_action(cx.listener(|ws, _: &ToggleDock, _, cx| {
-                // Remembered across launches (settings.json `dock_hidden`).
-                ws.change_style(&|st: &mut Style| st.dock_hidden = !st.dock_hidden, cx);
-                crate::reader::note_dock_toggle();
-                // Coming back, it slides in whole: not in its faded, idle state.
-                if let Some(r) = ws.active_reader().cloned() {
-                    r.update(cx, |r, cx| r.wake_dock(cx));
-                }
-            }))
+            .on_action(cx.listener(|ws, _: &ToggleDock, _, cx| ws.toggle_dock(cx)))
             .on_action(cx.listener(|ws, _: &OpenSettings, window, cx| ws.open_settings(window, cx)))
             .on_action(
                 cx.listener(|ws, _: &ShowShortcuts, window, cx| ws.show_shortcuts(window, cx)),
@@ -5422,6 +5446,11 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // In the editor: an editor's menu, not the page's.
+        if reader.read(cx).editor_menu_at(at) {
+            self.editor_menu(reader, at, window, cx);
+            return;
+        }
         let r = reader.read(cx);
         let path = r.path.clone();
         let (page, has_doc) = (r.current_page(), r.status == crate::reader::Status::Open);
@@ -5743,6 +5772,86 @@ impl Workspace {
         self.open_menu(at, false, 300.0, items, window, cx);
     }
 
+    /// Hide the dock, or show it again (Ctrl+., its arrow, its handle).
+    fn toggle_dock(&mut self, cx: &mut Context<Self>) {
+        // Remembered across launches (settings.json `dock_hidden`).
+        self.change_style(&|st: &mut Style| st.dock_hidden = !st.dock_hidden, cx);
+        crate::reader::note_dock_toggle();
+        // Coming back, it slides in whole: not in its faded, idle state.
+        if let Some(r) = self.active_reader().cloned() {
+            r.update(cx, |r, cx| r.wake_dock(cx));
+        }
+    }
+
+    /// The editor's right-click menu: undo and redo, the clipboard, select
+    /// all, JSON's folds, and the file.
+    fn editor_menu(
+        &mut self,
+        reader: Entity<Reader>,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let r = reader.read(cx);
+        let path = r.path.clone();
+        let (selected, can_fold, from_book) = r.editor_menu_state();
+        let on = |f: fn(&mut Reader, &mut Window, &mut Context<Reader>)| {
+            let reader = reader.clone();
+            move |window: &mut Window, cx: &mut App| reader.update(cx, |r, cx| f(r, window, cx))
+        };
+        let mut items = vec![
+            MenuItem::new("Undo", on(|r, w, cx| r.editor_undo(false, w, cx)))
+                .icon("undo")
+                .key("Ctrl+Z"),
+            MenuItem::new("Redo", on(|r, w, cx| r.editor_undo(true, w, cx)))
+                .icon("redo")
+                .key("Ctrl+Y"),
+            MenuItem::Separator,
+            MenuItem::new("Cut", on(|r, w, cx| r.editor_cut(w, cx)))
+                .icon("cut")
+                .key("Ctrl+X")
+                .disabled(!selected),
+            MenuItem::new("Copy", on(|r, w, cx| r.editor_copy(w, cx)))
+                .icon("copy")
+                .key("Ctrl+C")
+                .disabled(!selected),
+            MenuItem::new("Paste", on(|r, w, cx| r.editor_paste(w, cx)))
+                .icon("paste")
+                .key("Ctrl+V"),
+            MenuItem::new("Select all", on(|r, w, cx| r.select_all(w, cx)))
+                .icon("select-all")
+                .key("Ctrl+A"),
+        ];
+        if can_fold {
+            items.push(MenuItem::Separator);
+            items.push(
+                MenuItem::new("Fold all", on(|r, _, cx| r.editor_fold_all(true, cx)))
+                    .icon("chevron-right"),
+            );
+            items.push(
+                MenuItem::new("Unfold all", on(|r, _, cx| r.editor_fold_all(false, cx)))
+                    .icon("chevron-down"),
+            );
+        }
+        items.push(MenuItem::Separator);
+        items.push(
+            MenuItem::new("Save", on(|r, _, cx| r.save_markdown(cx)))
+                .icon("save")
+                .key("Ctrl+S"),
+        );
+        if from_book {
+            items.push(
+                MenuItem::new("Back to book", on(|r, w, cx| r.editor_back_to_book(w, cx)))
+                    .icon("book")
+                    .key("Ctrl+E"),
+            );
+        }
+        items.push(MenuItem::Separator);
+        items.push(file_item_copy(&path));
+        items.push(file_item_reveal(&path));
+        self.open_menu(at, false, 260.0, items, window, cx);
+    }
+
     /// Markdown's typography panel from the dock: the typeface (System,
     /// Serif, Mono) and the text size. Its rows read the current values each
     /// frame and keep the panel open, so either can be pressed again.
@@ -5753,6 +5862,10 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if reader.read(cx).is_code() {
+            self.text_type_menu(at, window, cx);
+            return;
+        }
         let ws = cx.weak_entity();
         let faces = MenuItem::Custom(Rc::new(move |st: &Style, _cx: &mut App| {
             let choices = crate::settings::MdFace::ALL
@@ -6120,18 +6233,98 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.code_font_list(at, false, window, cx);
+        self.code_font_list(at, false, false, window, cx);
+    }
+
+    /// Settings › Text file font: the same list, for text and data files.
+    pub(crate) fn text_font_menu(
+        &mut self,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.code_font_list(at, false, true, window, cx);
+    }
+
+    /// A text or data file's typography panel (the dock's button): its text
+    /// size, then its typeface from the fonts that look monospace (or every
+    /// font). Both are kept for all such files.
+    fn text_type_menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let ws = cx.weak_entity();
+        let size = MenuItem::Custom(Rc::new(move |st: &Style, _cx: &mut App| {
+            let go = |up: bool| {
+                let ws = ws.clone();
+                move |_: &mut Window, cx: &mut App| {
+                    let _ = ws.update(cx, |ws, cx| {
+                        ws.change_style(
+                            &move |s: &mut Style| {
+                                let step = if up { 1.0 } else { -1.0 };
+                                s.text_size = (s.text_size.round() + step).clamp(
+                                    crate::settings::TEXT_SIZE_MIN,
+                                    crate::settings::TEXT_SIZE_MAX,
+                                );
+                            },
+                            cx,
+                        )
+                    });
+                }
+            };
+            menu::tool_row(
+                "text-size",
+                vec![vec![
+                    Tool::new("minus", "Smaller text", go(false)),
+                    Tool::new("plus", "Bigger text", go(true)),
+                ]],
+                Some(0),
+                Some(format!("{:.0} px", st.text_size).into()),
+                st,
+            )
+        }));
+        let reset = MenuItem::new(
+            "Default size",
+            self.on_ws(cx, |ws, _, cx| {
+                ws.change_style(
+                    &|s: &mut Style| s.text_size = crate::settings::TEXT_SIZE,
+                    cx,
+                )
+            }),
+        )
+        .icon("scale");
+        let mut items = vec![MenuItem::Heading("Text size".into()), size, reset];
+        items.push(MenuItem::Heading("Typeface".into()));
+        items.extend(self.font_items(at, false, true, cx));
+        let h = f32::from(window.viewport_size().height);
+        let at = if f32::from(at.y) > h / 2.0 {
+            point(at.x + px(14.0), at.y - px(TYPE_MENU_H + 22.0))
+        } else {
+            point(at.x + px(14.0), at.y + px(22.0))
+        };
+        self.open_menu(at, true, 280.0, items, window, cx);
     }
 
     /// The code font menu: the fonts that look monospace by name, or (`all`,
     /// from its "Show all fonts") every font, for one named otherwise.
+    /// `text`: the font for text and data files instead of code.
     fn code_font_list(
         &mut self,
         at: Point<Pixels>,
         all: bool,
+        text: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let items = self.font_items(at, all, text, cx);
+        self.open_menu(at, false, 280.0, items, window, cx);
+    }
+
+    /// The rows of a font list (see `code_font_list`).
+    fn font_items(
+        &mut self,
+        at: Point<Pixels>,
+        all: bool,
+        text: bool,
+        cx: &mut Context<Self>,
+    ) -> Vec<MenuItem> {
         const KNOWN: [&str; 14] = [
             "mono",
             "code",
@@ -6155,12 +6348,31 @@ impl Workspace {
                 all || KNOWN.iter().any(|k| l.contains(k))
             })
             .collect();
-        let current = Style::get(cx).code_font.clone();
+        let st = Style::get(cx);
+        let current = if text {
+            st.text_font.clone()
+        } else {
+            st.code_font.clone()
+        };
+        let first = if text {
+            format!("Same as code ({})", st.code_font())
+        } else {
+            format!("System default ({})", crate::style::default_code_font())
+        };
         let mut items = vec![
             MenuItem::new(
-                format!("System default ({})", crate::style::default_code_font()),
-                self.on_ws(cx, |ws, _, cx| {
-                    ws.change_style(&|s: &mut Style| s.code_font = String::new(), cx)
+                first,
+                self.on_ws(cx, move |ws, _, cx| {
+                    ws.change_style(
+                        &move |s: &mut Style| {
+                            if text {
+                                s.text_font = String::new();
+                            } else {
+                                s.code_font = String::new();
+                            }
+                        },
+                        cx,
+                    )
                 }),
             )
             .checked(current.trim().is_empty()),
@@ -6174,7 +6386,16 @@ impl Workspace {
                     name,
                     self.on_ws(cx, move |ws, _, cx| {
                         let pick = pick.clone();
-                        ws.change_style(&move |s: &mut Style| s.code_font = pick.clone(), cx)
+                        ws.change_style(
+                            &move |s: &mut Style| {
+                                if text {
+                                    s.text_font = pick.clone();
+                                } else {
+                                    s.code_font = pick.clone();
+                                }
+                            },
+                            cx,
+                        )
                     }),
                 )
                 .checked(checked),
@@ -6185,11 +6406,11 @@ impl Workspace {
             items.push(MenuItem::new(
                 "Show all fonts",
                 self.on_ws(cx, move |ws, window, cx| {
-                    ws.code_font_list(at, true, window, cx)
+                    ws.code_font_list(at, true, text, window, cx)
                 }),
             ));
         }
-        self.open_menu(at, false, 280.0, items, window, cx);
+        items
     }
 
     /// Settings › Reading › Markdown typeface › Other font: every font on the
@@ -6925,8 +7146,32 @@ pub(crate) fn format_icon(path: &std::path::Path) -> &'static str {
     tab_icon_for(path)
 }
 
+/// A tab's unsaved mark: a dot in its close button's place, gone while the
+/// pointer is over the tab (`group`), when the close button shows instead.
+fn unsaved_dot(group: &'static str, st: &Style) -> gpui::Div {
+    div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .group_hover(group, |d| d.invisible())
+        .child(
+            div()
+                .size(px(8.0))
+                .rounded_full()
+                .bg(st.c(|c| c.text).opacity(0.75)),
+        )
+}
+
 fn tab_icon_for(path: &std::path::Path) -> &'static str {
     use kitab_core::Format;
+    // Data files by name: `.env` has no extension as far as Path is concerned.
+    if crate::reader::code_lang(path).is_some()
+        && let Some(kind) = crate::reader::kinds::file_kind(path)
+    {
+        return kind.icon;
+    }
     let format = path
         .extension()
         .and_then(|e| e.to_str())
@@ -6969,6 +7214,15 @@ mod tab_icon_tests {
         assert_eq!(icon("a.docx"), "file");
         assert_eq!(icon("a.MD"), "markdown");
         assert_eq!(icon("a.adoc"), "asciidoc");
+        assert_eq!(icon("package.json"), "braces");
+        assert_eq!(icon(".env"), "lock");
+        assert_eq!(icon("php.ini"), "settings");
+        assert_eq!(icon("server.log"), "log");
+        assert_eq!(icon("Cargo.toml"), "settings");
+        assert_eq!(icon(".gitignore"), "eye-off");
+        assert_eq!(icon("data.csv"), "table");
+        assert_eq!(icon("events.jsonl"), "braces");
+        assert_eq!(icon("notes.txt"), "text");
         assert_eq!(icon("a.epub"), "book");
         assert_eq!(icon("a.fb2"), "book");
         assert_eq!(icon("a.mobi"), "book");

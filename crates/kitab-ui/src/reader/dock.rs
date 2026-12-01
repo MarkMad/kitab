@@ -15,8 +15,9 @@ use crate::style::Style;
 use crate::toolbar::{DockAlign, Tool};
 use crate::tooltip::Tip;
 use gpui::{
-    AnyElement, Context, ElementId, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px, svg,
+    AnyElement, App, Context, ElementId, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
+    svg,
 };
 use std::time::{Duration, Instant};
 
@@ -161,8 +162,16 @@ impl Reader {
         let tight = !upright && vw > 0.0 && vw < 820.0;
         let tighter = !upright && vw > 0.0 && vw < 640.0;
         let tightest = !upright && vw > 0.0 && vw < 520.0;
+        // A data or text file in its editor: no pages, zoom, history or
+        // sidebar; finding, printing and the file's own tools stay.
+        let code = self.is_code();
         tools.retain(|t| {
-            !(compact && t.trimmed_when_compact())
+            !(code
+                && !matches!(
+                    t,
+                    Tool::Find | Tool::Print | Tool::Open | Tool::More | Tool::Focus
+                ))
+                && !(compact && t.trimmed_when_compact())
                 && match t {
                     Tool::Sidebar => !tightest,
                     Tool::History | Tool::Rotate | Tool::RotateLeft => !tight,
@@ -195,6 +204,7 @@ impl Reader {
         let extras = marks > 0 || self.is_markdown();
         // A hidden page navigator still shows while a page number is typed (Ctrl+G).
         let nav = at == DockAt::Bottom
+            && !code
             && st.shows_page_nav()
             && (st.page_nav != crate::settings::PageNav::Hidden || self.page_edit.is_some());
         // Nothing left to show but the hide chevron: no dock at all, and no
@@ -239,8 +249,9 @@ impl Reader {
                 top_inset,
                 bar,
                 self.unsaved_marks(),
-                self.is_editing(),
+                self.is_editing() && !self.is_code(),
                 st,
+                cx.listener(|_, _, _, cx| cx.emit(ReaderEvent::ToggleDock)),
             ));
         }
         let group = || {
@@ -407,9 +418,7 @@ impl Reader {
         dock = dock.child(
             dock_button("dock-hide", toward_edge(at), false, st)
                 .tip("Hide the dock  Ctrl+.")
-                .on_click(|_, window, cx| {
-                    window.dispatch_action(Box::new(crate::actions::ToggleDock), cx)
-                }),
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(ReaderEvent::ToggleDock))),
         );
 
         let faded = st.dock_fade && self.dock.idle;
@@ -458,7 +467,8 @@ impl Reader {
         };
         let place = div().absolute();
         // Editing Markdown: the dock floats over the preview, not the source.
-        let editing = self.is_editing();
+        // Over the preview only when there is one (Markdown, not a data file).
+        let editing = self.is_editing() && !self.is_code();
         // Where along its edge: the start, the middle or the end.
         let align = st.toolbar.dock_align;
         let along = |d: gpui::Div| match align {
@@ -621,6 +631,7 @@ fn dock_handle(
     pending: usize,
     editing: bool,
     st: &Style,
+    show: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let upright = at.upright();
     let handle = div()
@@ -650,7 +661,7 @@ fn dock_handle(
         } else {
             gpui::SharedString::from("Show the dock  Ctrl+.")
         })
-        .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::actions::ToggleDock), cx))
+        .on_click(show)
         .when(pending > 0, |d| {
             d.child(
                 div()

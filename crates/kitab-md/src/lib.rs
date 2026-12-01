@@ -9,10 +9,12 @@
 //! `<iframe>`, `<svg>` and friends lose their content too (AGENTS.md rule 11).
 
 mod adoc;
+pub mod code;
 mod front;
 mod highlight;
 mod html;
 pub mod math;
+pub mod mdx;
 mod model;
 mod parse;
 pub mod print;
@@ -28,6 +30,8 @@ pub enum Syntax {
     #[default]
     Markdown,
     AsciiDoc,
+    /// Markdown with JSX (`.mdx`): read as its Markdown ([`mdx`]).
+    Mdx,
 }
 
 /// AsciiDoc's file extensions. Not `.asc`: that is far more often a PGP
@@ -43,8 +47,14 @@ impl Syntax {
                 .iter()
                 .any(|a| e.eq_ignore_ascii_case(a))
         });
+        let mdx = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("mdx"));
         if adoc {
             Syntax::AsciiDoc
+        } else if mdx {
+            Syntax::Mdx
         } else {
             Syntax::Markdown
         }
@@ -55,6 +65,7 @@ impl Syntax {
         match self {
             Syntax::Markdown => parse(source),
             Syntax::AsciiDoc => parse_asciidoc(source),
+            Syntax::Mdx => parse(&mdx::to_markdown(source)),
         }
     }
 }

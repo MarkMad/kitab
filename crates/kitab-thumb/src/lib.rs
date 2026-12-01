@@ -96,12 +96,21 @@ pub fn render(source: Source<'_>, ext: &str, size: u32) -> Result<Thumb, String>
     let size = size.clamp(MIN_SIZE, MAX_SIZE);
     match Format::from_extension(ext) {
         Some(Format::Markdown) => {
-            markdown::render(&text_head(&source)?, Some(kitab_md::Syntax::Markdown), size)
+            let syntax = if ext.eq_ignore_ascii_case("mdx") {
+                kitab_md::Syntax::Mdx
+            } else {
+                kitab_md::Syntax::Markdown
+            };
+            markdown::render(&text_head(&source)?, Some(syntax), size)
         }
         Some(Format::AsciiDoc) => {
             markdown::render(&text_head(&source)?, Some(kitab_md::Syntax::AsciiDoc), size)
         }
-        Some(Format::Txt) => markdown::render(&text_head(&source)?, None, size),
+        // .env files hold secrets: never drawn where a file manager shows them.
+        Some(Format::Code) if ext.eq_ignore_ascii_case("env") => {
+            Err("Kitab doesn't preview .env files".into())
+        }
+        Some(Format::Txt | Format::Code) => markdown::render(&text_head(&source)?, None, size),
         // Kitab doesn't view image files (the user's decision): no thumbnails.
         Some(Format::Image) => Err("Kitab doesn't open image files".into()),
         Some(_) => first_page(&source, ext, size),

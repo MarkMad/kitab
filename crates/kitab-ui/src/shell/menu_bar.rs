@@ -45,6 +45,8 @@ enum Needs {
     Pages,
     Pdf,
     Markdown,
+    /// Markdown, AsciiDoc or a text file shown as a book (Ctrl+E).
+    Editable,
 }
 
 struct Entry {
@@ -119,6 +121,7 @@ const MENUS: &[BarMenu] = &[
             row!("Undo a mark", "Ctrl+Z", Pdf, MarkupUndo),
             row!("Redo a mark", "Ctrl+Y", Pdf, MarkupRedo),
             None,
+            row!("Select all", "Ctrl+A", Doc, SelectAll),
             row!("Copy", "Ctrl+C", Doc, Copy),
             None,
             row!("Find in document", "Ctrl+F", Doc, Find),
@@ -128,7 +131,7 @@ const MENUS: &[BarMenu] = &[
             row!("Highlight the selected text", "H", Pdf, HighlightSelection),
             row!("Bookmark this page", "Ctrl+D", Doc, ToggleBookmark),
             None,
-            row!("Edit Markdown", "Ctrl+E", Markdown, ToggleEdit),
+            row!("Edit text", "Ctrl+E", Editable, ToggleEdit),
         ],
     },
     BarMenu {
@@ -426,12 +429,18 @@ impl Workspace {
     ) {
         let Some(menu) = MENUS.get(ix) else { return };
         let reader = self.active_reader().cloned();
-        let (doc, pages, pdf, markdown) = match &reader {
+        let (doc, pages, pdf, markdown, editable) = match &reader {
             Some(r) => {
                 let r = r.read(cx);
-                (true, r.can_spread(), r.is_pdf(), r.is_markdown())
+                (
+                    true,
+                    r.can_spread(),
+                    r.is_pdf(),
+                    r.is_markdown(),
+                    r.can_edit(),
+                )
             }
-            None => (false, false, false, false),
+            None => (false, false, false, false, false),
         };
         let items: Vec<MenuItem> = menu
             .rows
@@ -446,6 +455,7 @@ impl Workspace {
                         Needs::Pages => !pages,
                         Needs::Pdf => !pdf,
                         Needs::Markdown => !markdown,
+                        Needs::Editable => !editable,
                     };
                     // Once the menu has closed and the page has its focus
                     // back, so the action reaches it.

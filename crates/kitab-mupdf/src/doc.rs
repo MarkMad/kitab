@@ -147,7 +147,7 @@ pub(crate) fn open_doc(
     let format = match by_name {
         _ if looks_like_pdf => Format::Pdf,
         _ if printable => Format::Txt,
-        Some(Format::Image | Format::Markdown | Format::AsciiDoc) | None => {
+        Some(Format::Image | Format::Markdown | Format::AsciiDoc | Format::Code) | None => {
             return Err(OpenError::Unsupported);
         }
         Some(f) => f,

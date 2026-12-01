@@ -569,7 +569,7 @@ fn walk_documents(dir: &Path, depth: u32, out: &mut Vec<(PathBuf, kitab_core::Fo
 fn document_format(path: &Path) -> Option<kitab_core::Format> {
     let ext = path.extension()?.to_string_lossy();
     let format = kitab_core::Format::from_extension(&ext)?;
-    if format == kitab_core::Format::Image {
+    if !format.is_book() {
         return None;
     }
     if kitab_core::Format::is_plain_archive(&ext)

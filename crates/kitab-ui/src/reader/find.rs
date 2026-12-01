@@ -24,6 +24,25 @@ use kitab_core::{FindOptions, RectPt};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+/// Where `needle` (lower case) is in `line`, ignoring case: byte ranges
+/// into the line. Lines whose lower case changes length (a few scripts) are
+/// matched as written.
+pub(super) fn line_hits(line: &str, needle: &str) -> Vec<std::ops::Range<usize>> {
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    let lower = line.to_lowercase();
+    let (hay, needle) = if lower.len() == line.len() {
+        (lower.as_str(), needle)
+    } else {
+        (line, needle)
+    };
+    hay.match_indices(needle)
+        .map(|(i, m)| i..i + m.len())
+        .filter(|r| line.is_char_boundary(r.start) && line.is_char_boundary(r.end))
+        .collect()
+}
+
 /// Pause after the last keystroke before searching.
 const DEBOUNCE: Duration = Duration::from_millis(140);
 /// Pages searched per background job; results show after each batch.
@@ -218,6 +237,53 @@ impl Reader {
         f.current = None;
         f.scanned = 0;
         let query = f.query.trim().to_string();
+        // A data or text file in its editor: hits per line of its text.
+        let code_text = self
+            .md
+            .as_ref()
+            .and_then(|m| m.edit.as_ref())
+            .filter(|e| e.lang.is_some())
+            .map(|e| (e.buf.text().to_string(), e.buf.line_of(e.buf.head) as u32));
+        if let Some((text, here)) = code_text.filter(|_| !query.is_empty()) {
+            f.done = false;
+            let generation = f.generation;
+            let needle = query.to_lowercase();
+            cx.notify();
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(DEBOUNCE).await;
+                let hits = cx
+                    .background_spawn(async move {
+                        let mut out = BTreeMap::new();
+                        for (i, line) in text.split('\n').enumerate() {
+                            let n = line_hits(line, &needle).len();
+                            if n > 0 {
+                                out.insert(i as u32, vec![Vec::new(); n]);
+                            }
+                        }
+                        out
+                    })
+                    .await;
+                let _ = this.update(cx, |r, cx| {
+                    if r.find.generation != generation {
+                        return;
+                    }
+                    r.find.total = hits.values().map(Vec::len).sum::<usize>().min(MAX_HITS);
+                    r.find.hits = hits;
+                    r.find.done = true;
+                    r.find.current = r
+                        .find
+                        .hits
+                        .range(here..)
+                        .next()
+                        .or_else(|| r.find.hits.iter().next())
+                        .map(|(p, _)| (*p, 0));
+                    r.reveal_hit(cx);
+                    cx.notify();
+                });
+            })
+            .detach();
+            return;
+        }
         if let Some(md) = self.md.as_ref().filter(|_| !query.is_empty()) {
             // Markdown: count hits per block off the UI thread.
             f.done = false;
@@ -341,6 +407,22 @@ impl Reader {
         let Some((page, ix)) = self.find.current else {
             return;
         };
+        // A data or text file: select the hit in the editor.
+        let query = self.find.query.trim().to_lowercase();
+        if let Some(edit) = self
+            .md
+            .as_mut()
+            .and_then(|m| m.edit.as_mut())
+            .filter(|e| e.lang.is_some())
+        {
+            let line = (page as usize).min(edit.buf.line_count().saturating_sub(1));
+            if let Some(r) = line_hits(edit.buf.line(line), &query).get(ix).cloned() {
+                let start = edit.buf.line_range(line).start;
+                edit.select_and_show(start + r.start, start + r.end);
+            }
+            cx.notify();
+            return;
+        }
         if self.md.is_some() {
             // Markdown hits are whole blocks: bring the block to the top.
             let _ = ix;
@@ -637,4 +719,22 @@ fn bar_button(
         .when(on, |d| d.bg(st.c(|c| c.hover)).shadow(st.well()))
         .when(!on && !disabled, |d| d.hover(|d| d.bg(st.hover_bg())))
         .child(svg().path(icon(name)).size(px(16.0)).text_color(fg))
+}
+
+#[cfg(test)]
+mod line_hit_tests {
+    use super::line_hits;
+
+    #[test]
+    fn hits_ignore_case_and_stay_on_char_boundaries() {
+        assert_eq!(
+            line_hits("Error, error, ERROR", "error"),
+            [0..5, 7..12, 14..19]
+        );
+        assert_eq!(line_hits("\"key\": 1", "key").first(), Some(&(1..4)));
+        assert!(line_hits("abc", "").is_empty());
+        // Lower case that changes length (Turkish İ): matched as written.
+        assert_eq!(line_hits("İstanbul x", "x").first(), Some(&(10..11)));
+        assert_eq!(line_hits("বাংলা লেখা", "লেখা").first(), Some(&(16..28)));
+    }
 }

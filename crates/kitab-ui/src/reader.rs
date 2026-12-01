@@ -13,8 +13,11 @@ pub(crate) use dock::note_toggle as note_dock_toggle;
 pub(crate) use dock::set_menu_open;
 mod editor;
 mod find;
+mod folding;
 mod footnote;
 mod form;
+pub mod kinds;
+mod minimap;
 mod recover;
 pub use bookmarks::BookmarkRow;
 pub use dock::TOP_INSET;
@@ -150,6 +153,13 @@ pub enum ReaderEvent {
     Presenting(bool),
     /// The dock's Print button.
     Print,
+    /// A text or data file's text size, a step bigger (1) or smaller (-1):
+    /// Ctrl+wheel, Ctrl+= and Ctrl+-. Kept for all such files.
+    TextSize(f32),
+    /// The dock's hide arrow, or its handle while hidden. Sent to the
+    /// workspace directly: dispatched as an action from the focus, it was
+    /// lost when the editor of a data file had it.
+    ToggleDock,
     /// The dock's Password button.
     Password,
     /// The signatures were verified (or verified again).
@@ -334,6 +344,11 @@ pub struct Reader {
     top_inset: f32,
     /// A Markdown document: its blocks are the list's items instead of pages.
     md: Option<markdown::MdState>,
+    /// A text file showing as a book is to open in the editor instead, this
+    /// far through (0 to 1): where it was being read.
+    as_text: Option<f32>,
+    /// Ctrl+wheel's movement not yet a whole text-size step (data files).
+    text_zoom_acc: f32,
     /// A book's layout (EPUB, MOBI, FB2, TXT); `None` for files with pages.
     book: Option<book::BookState>,
     /// Drawing and markup on the pages.
@@ -592,6 +607,8 @@ impl Reader {
             dock: dock::DockState::default(),
             top_inset: 0.0,
             md: None,
+            as_text: None,
+            text_zoom_acc: 0.0,
             book: None,
             markup: markup::MarkupState::default(),
             form: form::FormState::default(),
@@ -632,13 +649,19 @@ impl Reader {
     /// what tabs, the window title and dialogs call the document. The embedded title is often missing, stale ("Microsoft
     /// Word - draft3.doc") or typed in a legacy font, so it only shows as
     /// [`Self::doc_title`].
+    /// A data file (JSON, a log, `.env`…) keeps its extension, as a code
+    /// editor shows it: `settings.ini` and `settings.json` are both open
+    /// often, and `.env` has nothing but.
     pub fn title(&self) -> SharedString {
-        let name = self
-            .path
-            .file_stem()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_default();
-        SharedString::from(name)
+        let name = if code_lang(&self.path).is_some() {
+            self.path.file_name()
+        } else {
+            self.path.file_stem()
+        };
+        SharedString::from(
+            name.map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default(),
+        )
     }
 
     /// The document's own title, when it has a readable one that says more
@@ -746,6 +769,14 @@ impl Reader {
 
     fn open(&mut self, password: Option<String>, cx: &mut Context<Self>) {
         self.status = Status::Opening;
+        if let Some(place) = self.as_text {
+            self.open_code(kitab_md::code::Lang::Plain, place, true, cx);
+            return;
+        }
+        if let Some(lang) = code_lang(&self.path) {
+            self.open_code(lang, 0.0, false, cx);
+            return;
+        }
         if is_markdown_path(&self.path) {
             self.open_markdown(cx);
             return;
@@ -783,6 +814,182 @@ impl Reader {
         .detach();
     }
 
+    /// Open a data or text file straight into the editor, off the UI thread
+    /// for the reading. Not kept in the library: a `.env` file's secrets
+    /// never show on Home. `place`: how far through to put the caret (0 to
+    /// 1); `from_book`: a `.txt` that was showing as a book.
+    fn open_code(
+        &mut self,
+        lang: kitab_md::code::Lang,
+        place: f32,
+        from_book: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let path = self.path.clone();
+        cx.spawn(async move |this, cx| {
+            let loaded = cx
+                .background_spawn(async move {
+                    const MAX_BYTES: u64 = 64 << 20;
+                    let meta = std::fs::metadata(&path).map_err(|_| OpenError::NotFound)?;
+                    if meta.len() > MAX_BYTES {
+                        return Err(OpenError::Unsupported);
+                    }
+                    let mtime = meta.modified().ok();
+                    let bytes = std::fs::read(&path).map_err(|_| OpenError::NotFound)?;
+                    // CRLF files edit as LF lines (the editor's own).
+                    let text = String::from_utf8_lossy(&bytes).replace("\r\n", "\n");
+                    let doc = markdown::code_doc(lang, &text);
+                    let info = DocInfo {
+                        format: kitab_core::Format::Code,
+                        title: None,
+                        author: None,
+                        page_count: 1,
+                        page_sizes: Vec::new(),
+                        outline: Vec::new(),
+                        permissions: Default::default(),
+                        encryption: None,
+                        repaired: false,
+                        reflowable: false,
+                        right_to_left: false,
+                        page_labels: None,
+                    };
+                    Ok((doc, info, text, mtime))
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| match loaded {
+                Ok((doc, info, source, mtime)) => {
+                    let dir = this
+                        .path
+                        .parent()
+                        .map(|p| p.to_path_buf())
+                        .unwrap_or_default();
+                    this.md_sel.reset();
+                    let mut editor = editor::Editor::for_code(source.clone(), lang, cx);
+                    let last = editor.buf.line_count().saturating_sub(1);
+                    let line = ((place.clamp(0.0, 1.0) * last as f32).round() as usize).min(last);
+                    if line > 0 {
+                        let at = editor.buf.offset_at(line, 0);
+                        editor.buf.click(at, false);
+                        editor.scroll_to_line(line);
+                    }
+                    this.md = Some(markdown::MdState {
+                        block_lines: doc.block_lines.clone(),
+                        doc: Arc::new(doc),
+                        dir,
+                        open_details: Default::default(),
+                        source: source.into(),
+                        edit: Some(editor),
+                        mtime,
+                        diagrams: Default::default(),
+                        code_scroll: Default::default(),
+                        col_widths: Default::default(),
+                        col_seen: Default::default(),
+                        hbars: Default::default(),
+                        from_book,
+                    });
+                    this.start_watch(cx);
+                    this.list.reset(1);
+                    this.info = Some(info);
+                    this.status = Status::Open;
+                    this.take_recovery(cx);
+                    cx.emit(ReaderEvent::Opened);
+                    cx.notify();
+                }
+                Err(e) => {
+                    this.status = Status::Failed(e);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Whether a data or text file is open in the editor (no preview).
+    pub fn is_code(&self) -> bool {
+        self.md
+            .as_ref()
+            .and_then(|m| m.edit.as_ref())
+            .is_some_and(|e| e.lang.is_some())
+    }
+
+    /// A `.txt` file showing as a book (typing turns it into text to edit).
+    pub fn is_text_book(&self) -> bool {
+        self.md.is_none()
+            && self.status == Status::Open
+            && self.doc.is_some()
+            && self
+                .info
+                .as_ref()
+                .is_some_and(|i| i.format == kitab_core::Format::Txt)
+            && self
+                .path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("txt"))
+    }
+
+    /// Whether Edit (Ctrl+E) has something to do: Markdown, AsciiDoc or a
+    /// text book.
+    pub fn can_edit(&self) -> bool {
+        (self.md.is_some() && !self.is_code()) || self.is_text_book()
+    }
+
+    /// The text book becomes its text in the editor, at about the place
+    /// being read. Its place as a book is saved first, and comes back with
+    /// Back to book.
+    pub(super) fn start_text_edit(&mut self, cx: &mut Context<Self>) {
+        if !self.is_text_book() {
+            return;
+        }
+        let progress = self.reading_state().map_or(0.0, |s| s.progress);
+        self.save_now(cx);
+        self.close_book_for_reopen(cx);
+        self.as_text = Some(progress.clamp(0.0, 1.0));
+        self.open(None, cx);
+    }
+
+    /// Back to book: the text file shows as a book again (with any saved
+    /// edits), where it was being read.
+    pub(super) fn back_to_book(&mut self, cx: &mut Context<Self>) {
+        self.md = None;
+        self.as_text = None;
+        self.info = None;
+        self.generation += 1;
+        self.watch_gen += 1;
+        self.open(None, cx);
+        cx.notify();
+    }
+
+    /// The book's document handed back, its pages and caches dropped, ready
+    /// to open again as something else.
+    fn close_book_for_reopen(&mut self, cx: &mut Context<Self>) {
+        if let Some(doc) = self.doc.take() {
+            let engine = self.engine.clone();
+            cx.background_spawn(async move { engine.close(doc) })
+                .detach();
+        }
+        self.form.fields.clear();
+        self.form.typing = None;
+        self.form.choosing = None;
+        self.file_annots = None;
+        self.cache.clear();
+        self.layers = layer::Layers::default();
+        self.generation += 1;
+        self.watch_gen += 1;
+        // Hits were in the book's pages: none in the text yet.
+        self.find.generation += 1;
+        self.find.hits.clear();
+        self.find.total = 0;
+        self.find.current = None;
+    }
+
+    /// A click on a fold arrow (JSON).
+    pub(super) fn toggle_fold_at(&mut self, line: usize, cx: &mut Context<Self>) {
+        if let Some(e) = self.md.as_mut().and_then(|m| m.edit.as_mut()) {
+            e.toggle_fold(line);
+            cx.notify();
+        }
+    }
+
     /// Read and parse a Markdown (or AsciiDoc) file off the UI thread.
     fn open_markdown(&mut self, cx: &mut Context<Self>) {
         let (library, path) = (self.library.clone(), self.path.clone());
@@ -802,7 +1009,9 @@ impl Reader {
                     let doc = syntax.parse(&text);
                     let info = DocInfo {
                         format: match syntax {
-                            kitab_md::Syntax::Markdown => kitab_core::Format::Markdown,
+                            kitab_md::Syntax::Markdown | kitab_md::Syntax::Mdx => {
+                                kitab_core::Format::Markdown
+                            }
                             kitab_md::Syntax::AsciiDoc => kitab_core::Format::AsciiDoc,
                         },
                         title: doc.title.clone(),
@@ -843,6 +1052,7 @@ impl Reader {
                         col_widths: Default::default(),
                         col_seen: Default::default(),
                         hbars: Default::default(),
+                        from_book: false,
                     });
                     this.start_watch(cx);
                     if let Some(state) = this.restore {
@@ -922,7 +1132,9 @@ impl Reader {
 
     /// The reading state to remember for this document.
     pub fn reading_state(&self) -> Option<ReadingState> {
-        if self.status != Status::Open {
+        // A file in the editor keeps no place of its own (a text book's
+        // place as a book was saved when typing began).
+        if self.status != Status::Open || self.is_code() {
             return None;
         }
         let top = self.list.logical_scroll_top();
@@ -1374,6 +1586,11 @@ impl Reader {
     }
 
     fn step_zoom(&mut self, up: bool, at: Option<Point<Pixels>>, cx: &mut Context<Self>) {
+        // A text or data file in the editor: zoom is its text size.
+        if self.is_code() {
+            cx.emit(ReaderEvent::TextSize(if up { 1.0 } else { -1.0 }));
+            return;
+        }
         // In a book, zoom is the text size: the page always fits the window.
         if self.is_book() {
             self.step_book_text(up, cx);
@@ -1792,11 +2009,19 @@ impl Reader {
         pace.share();
         a.last = Some(now);
         let k = dt / crate::autoscroll::STEP_TIME;
-        if speed != 0.0 {
+        // A data or text file: its editor moves, not the page list.
+        if let Some(edit) = self
+            .md
+            .as_ref()
+            .and_then(|m| m.edit.as_ref())
+            .filter(|e| e.lang.is_some())
+        {
+            edit.scroll_by(speed * k, speed_x * k);
+        } else if speed != 0.0 {
             self.list.scroll_by(px(speed * k));
             self.scrolled = true;
         }
-        if speed_x != 0.0 {
+        if speed_x != 0.0 && !self.is_code() {
             self.pan_by(speed_x * k, cx);
         }
         if Style::get(cx).scroll_60hz {
@@ -2917,6 +3142,9 @@ impl Reader {
             }))
             .on_action(cx.listener(|r, _: &ToggleEdit, window, cx| r.toggle_edit(window, cx)))
             .on_action(cx.listener(|r, _: &Copy, _, cx| r.copy_selection(cx)))
+            .on_action(cx.listener(|r, _: &SelectAll, window, cx| r.select_all(window, cx)))
+            .on_action(cx.listener(|r, _: &Cut, window, cx| r.editor_cut(window, cx)))
+            .on_action(cx.listener(|r, _: &Paste, window, cx| r.editor_paste(window, cx)))
             .on_action(cx.listener(|r, _: &ClearSelection, _, cx| {
                 // Esc closes a link's preview or a footnote, then puts the pen
                 // down, then clears the selection, then stops reading aloud;
@@ -3047,6 +3275,13 @@ impl Reader {
                         }
                         _ => {}
                     }
+                }
+                // A text book: typing (not a shortcut) turns it into text to
+                // edit, where it was being read.
+                if r.is_text_book() && r.focus.is_focused(window) && starts_typing(&e.keystroke) {
+                    r.start_text_edit(cx);
+                    cx.stop_propagation();
+                    return;
                 }
                 r.wake_dock(cx)
             }))
@@ -3218,7 +3453,10 @@ impl Reader {
                 })
                 .size_full();
                 // Editing Markdown: the source beside the live preview.
+                let code = self.is_code();
                 let body = match self.editor_view(&st, window, cx) {
+                    // A data or text file: the editor alone.
+                    Some(editor) if code => editor,
                     Some(editor) => div()
                         .flex()
                         .size_full()
@@ -3252,7 +3490,7 @@ impl Reader {
                         }
                     }))
                     .child(body)
-                    .children(self.scroll_bar(&st, cx))
+                    .children(if code { None } else { self.scroll_bar(&st, cx) })
                     .children(status.map(|s| div().absolute().inset_0().child(s)))
             })
             .children(self.status_bar(&st, cx))
@@ -3271,6 +3509,24 @@ impl Reader {
                             r.close_link_preview(cx);
                         }
                         cx.emit(ReaderEvent::CloseLookup);
+                        // A data or text file: the editor scrolls itself. (The
+                        // page list it replaced keeps the bounds it had while
+                        // loading, which would take the wheel for no one.)
+                        // Ctrl+wheel sizes its text, a step per notch (a
+                        // touchpad's fine steps add up to one).
+                        if r.is_code() {
+                            if e.modifiers.control || e.modifiers.platform {
+                                let dy = f32::from(e.delta.pixel_delta(px(40.0)).y);
+                                r.text_zoom_acc += dy;
+                                while r.text_zoom_acc.abs() >= 40.0 {
+                                    let up = r.text_zoom_acc > 0.0;
+                                    r.text_zoom_acc -= if up { 40.0 } else { -40.0 };
+                                    cx.emit(ReaderEvent::TextSize(if up { 1.0 } else { -1.0 }));
+                                }
+                                cx.stop_propagation();
+                            }
+                            return;
+                        }
                         if e.modifiers.control || e.modifiers.platform {
                             // A pinch (touch screen, touchpad): fine steps,
                             // 200 px for each e-fold of the zoom.
@@ -3486,7 +3742,7 @@ impl Reader {
                 place.right(px(22.0)).child(body)
             } else {
                 // Editing Markdown: centred on the preview, off the source.
-                dock::over_preview(place, self.is_editing())
+                dock::over_preview(place, self.is_editing() && !self.is_code())
                     .right_0()
                     .flex()
                     .justify_center()
@@ -3743,6 +3999,35 @@ fn round_outer<E: Styled>(el: E, radius: Pixels, side: Option<bool>) -> E {
     }
 }
 
+/// A key that starts editing a text book: a printable character with no
+/// Ctrl, Alt or Cmd, and not one of the reader's own one-key shortcuts
+/// (j, k, n, p, h, /, space…), which keep working.
+fn starts_typing(k: &gpui::Keystroke) -> bool {
+    let m = &k.modifiers;
+    if m.control || m.alt || m.platform || m.function {
+        return false;
+    }
+    let Some(ch) = k.key_char.as_deref() else {
+        return false;
+    };
+    let mut chars = ch.chars();
+    let (Some(c), None) = (chars.next(), chars.next()) else {
+        return false;
+    };
+    !c.is_control()
+        && !c.is_whitespace()
+        && !matches!(k.key.as_str(), "j" | "k" | "n" | "p" | "h" | "/")
+}
+
+/// The language of a data file that opens straight into the editor
+/// (`.json`, `.ini`, `.env`, `.log`…). A `.txt` opens as a book.
+pub fn code_lang(path: &std::path::Path) -> Option<kitab_md::code::Lang> {
+    let book = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("txt"));
+    kitab_md::code::Lang::from_path(path).filter(|_| !book)
+}
+
 /// Whether the file opens in Kitab's own flowing reader: Markdown, or
 /// AsciiDoc ([`kitab_md::Syntax`] picks the parser).
 pub fn is_markdown_path(path: &std::path::Path) -> bool {
@@ -3750,8 +4035,10 @@ pub fn is_markdown_path(path: &std::path::Path) -> bool {
         .and_then(|e| e.to_str())
         .map(|e| e.to_ascii_lowercase())
         .is_some_and(|e| {
-            matches!(e.as_str(), "md" | "markdown" | "mdown" | "mkd" | "mkdn")
-                || kitab_md::ASCIIDOC_EXTENSIONS.contains(&e.as_str())
+            matches!(
+                e.as_str(),
+                "md" | "markdown" | "mdown" | "mkd" | "mkdn" | "mdx"
+            ) || kitab_md::ASCIIDOC_EXTENSIONS.contains(&e.as_str())
         })
 }
 

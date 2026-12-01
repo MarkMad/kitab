@@ -146,6 +146,19 @@ fn hostile_markdown_draws_only_text() {
 }
 
 #[test]
+fn data_files_draw_but_env_files_never_do() {
+    for name in ["01-nested.json", "04-settings.ini", "06-server.log"] {
+        let path = fixtures().join("code").join(name);
+        let t = thumb_of(&path, 128).expect(name);
+        assert!(t.has_content(), "{name}");
+    }
+    // An .env file's secrets never reach a file manager's previews.
+    let path = fixtures().join("code").join("05-sample.env");
+    assert!(thumb_of(&path, 128).is_err());
+    assert!(render(Source::Bytes(b"KEY=secret"), "ENV", 128).is_err());
+}
+
+#[test]
 fn asciidoc_fixtures_draw() {
     for name in ["01-kitchen-sink.adoc", "03-hostile.adoc"] {
         let path = fixtures().join("adoc").join(name);

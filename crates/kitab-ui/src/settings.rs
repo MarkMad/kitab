@@ -853,6 +853,11 @@ pub struct Settings {
     pub dark_theme: String,
     /// The font for code and the Markdown editor; empty for the system's own.
     pub code_font: String,
+    /// The font for text, JSON, log and other files in the editor; empty
+    /// for the code font.
+    pub text_font: String,
+    /// Their text size, in points.
+    pub text_size: f32,
     /// The interface's language: a code from `i18n::languages()`, or "system".
     pub language: String,
     /// Comics read right to left (manga): the first page on the right.
@@ -975,6 +980,8 @@ impl Default for Settings {
             light_theme: "light".into(),
             dark_theme: "dark".into(),
             code_font: String::new(),
+            text_font: String::new(),
+            text_size: TEXT_SIZE,
             language: crate::i18n::SYSTEM.into(),
             comic_rtl: false,
             next_book: true,
@@ -1068,6 +1075,9 @@ struct File {
     light_theme: String,
     dark_theme: String,
     code_font: String,
+    /// Newer than 1.8.3: an older Kitab ignores them.
+    text_font: String,
+    text_size: f32,
     /// "system" or a language code ("zh-CN").
     language: String,
     comic_rtl: bool,
@@ -1116,6 +1126,11 @@ fn book_style_from(face: &str, line: Option<f32>, margin: Option<f32>) -> kitab_
         ..BookStyle::DEFAULT
     }
 }
+
+/// Text and data files' size in the editor, in points, and its range.
+pub const TEXT_SIZE: f32 = 14.0;
+pub const TEXT_SIZE_MIN: f32 = 9.0;
+pub const TEXT_SIZE_MAX: f32 = 32.0;
 
 /// Books open at this text size (12 pt reads as 16 px at 100 %).
 pub const BOOK_TEXT_DEFAULT: f32 = 12.0;
@@ -1202,6 +1217,8 @@ impl From<Settings> for File {
             light_theme: s.light_theme,
             dark_theme: s.dark_theme,
             code_font: s.code_font,
+            text_font: s.text_font,
+            text_size: s.text_size,
             language: s.language,
             comic_rtl: s.comic_rtl,
             next_book: s.next_book,
@@ -1307,6 +1324,12 @@ impl Settings {
             light_theme: theme_id(f.light_theme, "light"),
             dark_theme: theme_id(f.dark_theme, "dark"),
             code_font: f.code_font.chars().take(200).collect(),
+            text_font: f.text_font.chars().take(200).collect(),
+            text_size: if f.text_size.is_finite() {
+                f.text_size.clamp(TEXT_SIZE_MIN, TEXT_SIZE_MAX)
+            } else {
+                TEXT_SIZE
+            },
             // A language Kitab doesn't have (hand-edited, a newer file)
             // follows the system.
             language: if crate::i18n::languages()
@@ -1441,6 +1464,8 @@ mod tests {
             light_theme: "paper".into(),
             dark_theme: "nord".into(),
             code_font: "Cascadia Code".into(),
+            text_font: "Consolas".into(),
+            text_size: 17.0,
             language: "zh-TW".into(),
             comic_rtl: true,
             next_book: false,

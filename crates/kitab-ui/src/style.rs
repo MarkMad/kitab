@@ -96,6 +96,10 @@ pub struct Style {
     pub light_theme: String,
     pub dark_theme: String,
     pub code_font: String,
+    /// The font for text and data files in the editor; empty for the code font.
+    pub text_font: String,
+    /// Their size in points.
+    pub text_size: f32,
     /// The interface's language setting ("system" or a code).
     pub language: String,
     pub comic_rtl: bool,
@@ -138,6 +142,16 @@ pub fn math_text_font() -> &'static str {
 impl Style {
     /// The font for code, the Markdown editor and keys: the one picked in
     /// Settings, else the system's monospace font.
+    /// The font text and data files are edited in: their own, else the
+    /// code font.
+    pub fn text_font(&self) -> gpui::SharedString {
+        if self.text_font.trim().is_empty() {
+            self.code_font()
+        } else {
+            self.text_font.clone().into()
+        }
+    }
+
     pub fn code_font(&self) -> gpui::SharedString {
         if self.code_font.trim().is_empty() {
             default_code_font().into()
@@ -234,6 +248,8 @@ impl Style {
             light_theme: s.light_theme.clone(),
             dark_theme: s.dark_theme.clone(),
             code_font: s.code_font.clone(),
+            text_font: s.text_font.clone(),
+            text_size: s.text_size,
             language: s.language.clone(),
             comic_rtl: s.comic_rtl,
             next_book: s.next_book,
@@ -349,6 +365,8 @@ impl Style {
             light_theme: self.light_theme.clone(),
             dark_theme: self.dark_theme.clone(),
             code_font: self.code_font.clone(),
+            text_font: self.text_font.clone(),
+            text_size: self.text_size,
             language: self.language.clone(),
             comic_rtl: self.comic_rtl,
             next_book: self.next_book,

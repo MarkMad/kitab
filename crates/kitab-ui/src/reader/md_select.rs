@@ -45,6 +45,22 @@ impl MdSelect {
         Some(if a <= h { (a, h) } else { (h, a) })
     }
 
+    /// Whether the selection is Select all's (it runs past the last block).
+    pub fn is_all(&self) -> bool {
+        self.range()
+            .is_some_and(|(a, (k, o))| a == ((0, 0), 0) && k.1 == u32::MAX && o == usize::MAX)
+    }
+
+    /// Select everything: from the first unit to past the last block's end.
+    pub fn select_all(&mut self, blocks: usize) {
+        if blocks == 0 {
+            return;
+        }
+        self.anchor = Some(((0, 0), 0));
+        self.head = Some(((blocks - 1, u32::MAX), usize::MAX));
+        self.dragging = false;
+    }
+
     /// Forget everything (a new document, or the text changed).
     pub fn reset(&mut self) {
         self.anchor = None;
@@ -401,5 +417,23 @@ mod tests {
             ..s
         };
         assert_eq!(s.text().as_deref(), Some("tle\n\nfn a() {\n}"));
+    }
+
+    #[test]
+    fn select_all_covers_every_unit() {
+        let mut s = MdSelect::default();
+        s.select_all(0);
+        assert!(s.range().is_none(), "an empty document selects nothing");
+        s.select_all(3);
+        assert!(s.is_all());
+        // Every unit of every block is wholly inside, whatever its length.
+        let range = s.range().unwrap();
+        assert_eq!(part_of(range, (0, 0), 5), Some(0..5));
+        assert_eq!(part_of(range, (2, 7), 12), Some(0..12));
+        // A drag made afterwards is not Select all.
+        s.head = Some(((1, 0), 3));
+        assert!(!s.is_all());
+        s.reset();
+        assert!(!s.is_all());
     }
 }

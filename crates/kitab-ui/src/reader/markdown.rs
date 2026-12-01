@@ -59,6 +59,37 @@ pub(super) struct MdState {
     /// The wide tables and code blocks drawn (their `code_scroll` keys), for
     /// the scroll bar pinned to the bottom of the window (`sticky_hbar`).
     pub hbars: std::rc::Rc<std::cell::RefCell<Vec<u64>>>,
+    /// A text file that was showing as a book: Back to book (or Esc)
+    /// shows it as one again.
+    pub from_book: bool,
+}
+
+/// A data or text file as a document of one code block: what print, Save as
+/// PDF and the outline see (the editor draws the text itself).
+pub(super) fn code_doc(lang: kitab_md::code::Lang, text: &str) -> MdDoc {
+    use kitab_md::code::Lang;
+    let name = match lang {
+        Lang::Json | Lang::JsonLines => "json",
+        Lang::Ini => "ini",
+        Lang::Env => "bash",
+        Lang::Log | Lang::Lines | Lang::Csv | Lang::Tsv | Lang::Plain => "",
+    };
+    // Syntax colours for print only while they're quick to make.
+    let tokens = if text.len() <= 256 * 1024 {
+        kitab_md::highlight(name, text)
+    } else {
+        Vec::new()
+    };
+    MdDoc {
+        blocks: vec![kitab_md::Block::Code {
+            lang: name.into(),
+            text: text.to_string(),
+            tokens,
+        }],
+        block_lines: vec![0],
+        aligns: vec![kitab_md::Align::None],
+        ..Default::default()
+    }
 }
 
 /// What a block needs while it draws.

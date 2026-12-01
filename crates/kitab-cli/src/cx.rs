@@ -278,6 +278,7 @@ pub fn format_name(f: Format) -> &'static str {
         Format::Txt => "txt",
         Format::Markdown => "markdown",
         Format::AsciiDoc => "asciidoc",
+        Format::Code => "text",
     }
 }
 

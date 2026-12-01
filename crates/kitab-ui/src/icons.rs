@@ -200,6 +200,34 @@ const ICONS: &[(&str, &[u8])] = &[
         include_bytes!("../../../assets/icons/lock.svg"),
     ),
     (
+        "icons/cut.svg",
+        include_bytes!("../../../assets/icons/cut.svg"),
+    ),
+    (
+        "icons/paste.svg",
+        include_bytes!("../../../assets/icons/paste.svg"),
+    ),
+    (
+        "icons/select-all.svg",
+        include_bytes!("../../../assets/icons/select-all.svg"),
+    ),
+    (
+        "icons/table.svg",
+        include_bytes!("../../../assets/icons/table.svg"),
+    ),
+    (
+        "icons/captions.svg",
+        include_bytes!("../../../assets/icons/captions.svg"),
+    ),
+    (
+        "icons/log.svg",
+        include_bytes!("../../../assets/icons/log.svg"),
+    ),
+    (
+        "icons/braces.svg",
+        include_bytes!("../../../assets/icons/braces.svg"),
+    ),
+    (
         "icons/asciidoc.svg",
         include_bytes!("../../../assets/icons/asciidoc.svg"),
     ),

@@ -1043,6 +1043,12 @@ fn reading(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
             st,
         ))
         .child(group(
+            "Text file font",
+            Some("For text, JSON, log, INI and .env files while you edit them. Their typography button in the dock changes the size too."),
+            text_font_row(ws, st),
+            st,
+        ))
+        .child(group(
             "Books",
             Some("Typeface, line spacing and margins for EPUB, MOBI, FB2 and text files. Book's own keeps what the book sets. Zoom in a book changes its text size."),
             book_rows(ws, st),
@@ -1329,6 +1335,26 @@ fn code_font_row(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
         st,
         move |at, window, cx| {
             let _ = ws.update(cx, |ws, cx| ws.code_font_menu(at, window, cx));
+        },
+    );
+    well_row("Font", "", pick, st)
+}
+
+/// The font text and data files are edited in: the code font until chosen.
+fn text_font_row(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
+    let name = if st.text_font.trim().is_empty() {
+        format!("Same as code ({})", st.code_font())
+    } else {
+        st.text_font.clone()
+    };
+    let ws = ws.clone();
+    let pick = font_button(
+        "text-font",
+        name,
+        st.text_font(),
+        st,
+        move |at, window, cx| {
+            let _ = ws.update(cx, |ws, cx| ws.text_font_menu(at, window, cx));
         },
     );
     well_row("Font", "", pick, st)

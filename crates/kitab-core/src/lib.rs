@@ -42,6 +42,9 @@ pub enum Format {
     Markdown,
     /// AsciiDoc (`.adoc`, `.asciidoc`), read into the same flow as Markdown.
     AsciiDoc,
+    /// A data or config file that opens straight into the editor: JSON,
+    /// INI, `.env`, logs. Never taken for a book by a folder scan.
+    Code,
 }
 
 /// How a format is laid out on screen.
@@ -68,7 +71,7 @@ impl Format {
             | Format::Djvu
             | Format::Image => LayoutKind::Fixed,
             Format::Epub | Format::Mobi | Format::Fb2 | Format::Txt => LayoutKind::Reflow,
-            Format::Markdown | Format::AsciiDoc => LayoutKind::Flow,
+            Format::Markdown | Format::AsciiDoc | Format::Code => LayoutKind::Flow,
         }
     }
 
@@ -95,11 +98,25 @@ impl Format {
             "7z" => Format::Cb7,
             "png" | "jpg" | "jpeg" | "gif" | "bmp" | "tif" | "tiff" | "webp" => Format::Image,
             "txt" => Format::Txt,
-            "md" | "markdown" | "mdown" | "mkd" => Format::Markdown,
+            // MDX: Markdown with JSX, read as its Markdown.
+            "md" | "markdown" | "mdown" | "mkd" | "mdx" => Format::Markdown,
             // Not "asc": that is far more often a PGP signature or key.
             "adoc" | "asciidoc" => Format::AsciiDoc,
+            // `.env` files are mostly named just ".env": see kitab_md::code::Lang.
+            "json" | "jsonc" | "json5" | "geojson" | "webmanifest" | "har" | "code-workspace"
+            | "jsonl" | "ndjson" | "ini" | "cfg" | "conf" | "toml" | "properties" | "desktop"
+            | "service" | "timer" | "socket" | "mount" | "inf" | "url" | "reg" | "env" | "log"
+            | "gitignore" | "dockerignore" | "npmignore" | "csv" | "tsv" | "srt" | "vtt" => {
+                Format::Code
+            }
             _ => return None,
         })
+    }
+
+    /// Whether a folder scan, the library and "next book" count it as
+    /// something to read (data and config files are opened, not collected).
+    pub fn is_book(self) -> bool {
+        !matches!(self, Format::Image | Format::Code)
     }
 
     /// A general archive (.zip, .rar, .7z) rather than a comic: it opens as
@@ -120,10 +137,18 @@ mod tests {
     fn extension_is_case_insensitive() {
         assert_eq!(Format::from_extension("PDF"), Some(Format::Pdf));
         assert_eq!(Format::from_extension("Md"), Some(Format::Markdown));
+        assert_eq!(Format::from_extension("MDX"), Some(Format::Markdown));
         assert_eq!(Format::from_extension("docx"), None);
         assert_eq!(Format::from_extension("ADOC"), Some(Format::AsciiDoc));
         assert_eq!(Format::from_extension("asciidoc"), Some(Format::AsciiDoc));
         assert_eq!(Format::from_extension("asc"), None);
+        assert_eq!(Format::from_extension("JSON"), Some(Format::Code));
+        assert_eq!(Format::from_extension("log"), Some(Format::Code));
+        assert_eq!(Format::from_extension("TOML"), Some(Format::Code));
+        assert_eq!(Format::from_extension("code-workspace"), Some(Format::Code));
+        assert_eq!(Format::from_extension("csv"), Some(Format::Code));
+        assert!(!Format::Code.is_book());
+        assert!(Format::Txt.is_book());
     }
 
     #[test]

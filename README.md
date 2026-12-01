@@ -173,11 +173,13 @@ SumatraPDF starts sooner and is lighter: it draws with GDI, while Kitab first se
 | --- | --- |
 | PDF | Password-protected files too. Links, contents, text selection, annotations already in the file |
 | EPUB | Flowing and fixed-layout, right-to-left books, every script your system has fonts for |
-| MOBI, FB2, TXT | Flow like EPUB, in your typeface and text size |
+| MOBI, FB2, TXT | Flow like EPUB, in your typeface and text size. Type into a TXT to edit it |
 | CBZ, CBR, CB7 | Comics, page by page, whatever archive they're really in (WebP pages too). A plain ZIP, RAR or 7z of pictures opens the same way from inside Kitab |
 | DjVu | Scanned books at their own page size; search, select and read aloud when the scan has a text layer; contents from its bookmarks |
 | XPS | Pages at their own size |
 | Markdown | Tables, task lists, footnotes, code with syntax colours, math, Mermaid diagrams, frontmatter |
+| JSON, logs, INI, `.env` | Open in an editor with line numbers, syntax colours, find and Ctrl+S; JSON folds. Never added to Home |
+| MDX | Read as its Markdown: imports and comments hidden, components' Markdown shown, nothing run |
 | AsciiDoc | `.adoc` and `.asciidoc`, read like Markdown: sections and outline, admonitions, tables, lists, listings with syntax colours, footnotes, cross references, attributes and `ifdef`, STEM math and Mermaid. `include::` shows as a link to the file |
 
 Kitab is a document reader, so it leaves image files to your image viewer.

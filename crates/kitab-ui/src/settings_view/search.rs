@@ -136,6 +136,11 @@ const INDEX: &[(Section, &str, &str)] = &[
     ),
     (
         Section::Reading,
+        "Text file font",
+        "text txt json log ini env editor typeface size monospace",
+    ),
+    (
+        Section::Reading,
         "Page colour",
         "dark mode night invert colours colors pdf comic djvu sepia theme paper eye strain",
     ),

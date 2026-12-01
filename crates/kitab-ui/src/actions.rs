@@ -80,6 +80,9 @@ actions!(
         ClearSelection,
         // Markdown
         ToggleEdit,
+        SelectAll,
+        Cut,
+        Paste,
         // Find
         Find,
         FindNext,
@@ -241,6 +244,11 @@ pub fn bind_default_keys(cx: &mut App) {
         key("ctrl-e", ToggleEdit, r),
         // Select and copy
         key("ctrl-c", Copy, r),
+        // Select all in any document; cut and paste reach the editor even
+        // when the toolbar or the page had the focus.
+        key("ctrl-a", SelectAll, r),
+        key("ctrl-x", Cut, r),
+        key("ctrl-v", Paste, r),
         key("escape", ClearSelection, r),
         // Find
         key("ctrl-f", Find, r),
@@ -348,6 +356,9 @@ pub fn bind_default_keys(cx: &mut App) {
             "ctrl-shift-d",
             "ctrl-c",
             "ctrl-f",
+            "ctrl-a",
+            "ctrl-x",
+            "ctrl-v",
         ]
         .map(String::from),
     );
