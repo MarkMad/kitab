@@ -81,6 +81,7 @@ fn format_label(f: Format) -> &'static str {
         Format::Image => "Image",
         Format::Txt => "Text",
         Format::Markdown => "Markdown",
+        Format::AsciiDoc => "AsciiDoc",
     }
 }
 

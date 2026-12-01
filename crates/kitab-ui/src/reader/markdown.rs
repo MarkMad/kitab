@@ -339,7 +339,7 @@ impl Reader {
                 .flex()
                 .justify_center()
                 .text_color(st.c(|c| c.faint))
-                .child("This Markdown file is empty.")
+                .child("This file is empty.")
                 .into_any_element();
         };
         // Diagrams in this block are asked for before it draws.
@@ -1318,6 +1318,11 @@ fn table_el(
             .child(edge(i, cx));
         head_row = head_row.child(sized(c, i));
     }
+    // A table without a header row (AsciiDoc's often are) keeps the row for
+    // its column widths, drawn with no height.
+    if head.is_empty() {
+        head_row = head_row.h(px(0.0)).overflow_hidden();
+    }
     table = table.child(head_row);
     for (r, row) in rows.iter().enumerate() {
         let mut line = div().flex().w_full();
@@ -1853,7 +1858,7 @@ impl Reader {
                         .text_color(st.c(|c| c.text))
                         .cursor_pointer()
                         .hover(|b| b.bg(st.raised_hover()))
-                        .tip("Edit this Markdown  Ctrl+E")
+                        .tip("Edit this file  Ctrl+E")
                         .on_click(cx.listener(|r, _, window, cx| r.toggle_edit(window, cx)))
                         .child(
                             svg()

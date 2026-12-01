@@ -40,6 +40,8 @@ pub enum Format {
     Image,
     Txt,
     Markdown,
+    /// AsciiDoc (`.adoc`, `.asciidoc`), read into the same flow as Markdown.
+    AsciiDoc,
 }
 
 /// How a format is laid out on screen.
@@ -49,7 +51,7 @@ pub enum LayoutKind {
     Fixed,
     /// Text reflowed into pages for the window size (EPUB, MOBI, FB2, TXT).
     Reflow,
-    /// One continuous flow (Markdown).
+    /// One continuous flow (Markdown, AsciiDoc).
     Flow,
 }
 
@@ -66,7 +68,7 @@ impl Format {
             | Format::Djvu
             | Format::Image => LayoutKind::Fixed,
             Format::Epub | Format::Mobi | Format::Fb2 | Format::Txt => LayoutKind::Reflow,
-            Format::Markdown => LayoutKind::Flow,
+            Format::Markdown | Format::AsciiDoc => LayoutKind::Flow,
         }
     }
 
@@ -94,6 +96,8 @@ impl Format {
             "png" | "jpg" | "jpeg" | "gif" | "bmp" | "tif" | "tiff" | "webp" => Format::Image,
             "txt" => Format::Txt,
             "md" | "markdown" | "mdown" | "mkd" => Format::Markdown,
+            // Not "asc": that is far more often a PGP signature or key.
+            "adoc" | "asciidoc" => Format::AsciiDoc,
             _ => return None,
         })
     }
@@ -117,6 +121,9 @@ mod tests {
         assert_eq!(Format::from_extension("PDF"), Some(Format::Pdf));
         assert_eq!(Format::from_extension("Md"), Some(Format::Markdown));
         assert_eq!(Format::from_extension("docx"), None);
+        assert_eq!(Format::from_extension("ADOC"), Some(Format::AsciiDoc));
+        assert_eq!(Format::from_extension("asciidoc"), Some(Format::AsciiDoc));
+        assert_eq!(Format::from_extension("asc"), None);
     }
 
     #[test]
@@ -140,5 +147,6 @@ mod tests {
         assert_eq!(Format::Pdf.default_layout(), LayoutKind::Fixed);
         assert_eq!(Format::Epub.default_layout(), LayoutKind::Reflow);
         assert_eq!(Format::Markdown.default_layout(), LayoutKind::Flow);
+        assert_eq!(Format::AsciiDoc.default_layout(), LayoutKind::Flow);
     }
 }

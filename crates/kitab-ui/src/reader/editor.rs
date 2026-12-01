@@ -591,10 +591,11 @@ impl Reader {
 
     /// Parse `text` off the UI thread and show it in the preview.
     fn reparse(&mut self, text: String, cx: &mut Context<Self>) {
+        let syntax = kitab_md::Syntax::from_path(&self.path);
         cx.spawn(async move |this, cx| {
             let parsed = cx
                 .background_spawn(async move {
-                    let doc = kitab_md::parse(&text);
+                    let doc = syntax.parse(&text);
                     let lines = super::markdown::block_lines(&text, &doc);
                     (doc, lines)
                 })

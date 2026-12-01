@@ -95,8 +95,13 @@ pub fn render(source: Source<'_>, ext: &str, size: u32) -> Result<Thumb, String>
     kitab_mupdf::fonts::install();
     let size = size.clamp(MIN_SIZE, MAX_SIZE);
     match Format::from_extension(ext) {
-        Some(Format::Markdown) => markdown::render(&text_head(&source)?, false, size),
-        Some(Format::Txt) => markdown::render(&text_head(&source)?, true, size),
+        Some(Format::Markdown) => {
+            markdown::render(&text_head(&source)?, Some(kitab_md::Syntax::Markdown), size)
+        }
+        Some(Format::AsciiDoc) => {
+            markdown::render(&text_head(&source)?, Some(kitab_md::Syntax::AsciiDoc), size)
+        }
+        Some(Format::Txt) => markdown::render(&text_head(&source)?, None, size),
         // Kitab doesn't view image files (the user's decision): no thumbnails.
         Some(Format::Image) => Err("Kitab doesn't open image files".into()),
         Some(_) => first_page(&source, ext, size),

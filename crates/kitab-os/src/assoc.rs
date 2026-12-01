@@ -62,6 +62,16 @@ pub const FILE_TYPES: &[FileType] = &[
         claim_default: true,
     },
     FileType {
+        extensions: &["adoc", "asciidoc"],
+        prog_id: "Kitab.AsciiDoc",
+        description: "AsciiDoc document",
+        // Markdown's document icon: both are text Kitab lays out itself.
+        icon_id: 103,
+        mime: "text/x-asciidoc",
+        uti: "dev.t21.kitab.asciidoc",
+        claim_default: true,
+    },
+    FileType {
         extensions: &["mobi", "azw"],
         prog_id: "Kitab.MOBI",
         description: "MOBI book",
@@ -280,9 +290,12 @@ mod imp {
                 &format!("\"{exe}\",-{}", t.icon_id),
             )?;
             set(&format!(r"{classes}\shell\open\command"), None, &open)?;
-            // Explorer's Print: printed without opening a window (not Markdown,
-            // which prints from a later version, nor plain text).
-            if !matches!(t.prog_id, "Kitab.Text" | "Kitab.Markdown") {
+            // Explorer's Print: printed without opening a window (not Markdown
+            // or AsciiDoc, which print from a later version, nor plain text).
+            if !matches!(
+                t.prog_id,
+                "Kitab.Text" | "Kitab.Markdown" | "Kitab.AsciiDoc"
+            ) {
                 set(
                     &format!(r"{classes}\shell\print\command"),
                     None,
@@ -825,7 +838,7 @@ mod imp {
             let system = match t.mime {
                 "application/pdf" => "com.apple.Preview",
                 "application/epub+zip" => "com.apple.iBooksX",
-                "text/markdown" | "text/plain" => "com.apple.TextEdit",
+                "text/markdown" | "text/x-asciidoc" | "text/plain" => "com.apple.TextEdit",
                 _ => continue,
             };
             let _ = set_handler(t.uti, system);

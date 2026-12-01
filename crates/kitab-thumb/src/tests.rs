@@ -146,6 +146,15 @@ fn hostile_markdown_draws_only_text() {
 }
 
 #[test]
+fn asciidoc_fixtures_draw() {
+    for name in ["01-kitchen-sink.adoc", "03-hostile.adoc"] {
+        let path = fixtures().join("adoc").join(name);
+        let t = thumb_of(&path, 128).expect(name);
+        assert!(t.has_content(), "{name}");
+    }
+}
+
+#[test]
 fn text_in_scripts_the_fonts_lack_still_draws() {
     let t = render(
         Source::Bytes("# শিরোনাম\n\nবাংলা লেখা 中文 العربية".as_bytes()),
@@ -155,6 +164,14 @@ fn text_in_scripts_the_fonts_lack_still_draws() {
     .expect("unicode md");
     assert!(t.has_content());
     let t = render(Source::Bytes(b"plain text\nsecond line"), "txt", 128).expect("txt");
+    assert!(t.has_content());
+    // AsciiDoc, with a table that has no header row.
+    let t = render(
+        Source::Bytes("= শিরোনাম\n\n|===\n|a |b\n|===\n\nবাংলা *লেখা*".as_bytes()),
+        "adoc",
+        128,
+    )
+    .expect("adoc");
     assert!(t.has_content());
     let t = render(Source::Bytes(b""), "md", 64).expect("empty md is a blank page");
     assert!(!t.has_content(), "an empty file is a plain sheet");

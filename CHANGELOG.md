@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **AsciiDoc**: `.adoc` and `.asciidoc` files open like Markdown, with the outline, find, print, read aloud, the editor beside a live preview, live reload and file-manager thumbnails. Kitab reads the document header (title, authors, revision), sections (with Asciidoctor's ids and `:sectnums:`), admonitions, tables (PSV, CSV and DSV, with `cols`, header rows and column spans), bullet, numbered, check and description lists with `+` continuations, listings with syntax colours, literal, quote, verse, sidebar, example and collapsible blocks, images, footnotes, links and cross references, `kbd:`, `btn:` and `menu:`, attributes and `ifdef`/`ifndef`/`ifeval`, STEM (LaTeX) math and Mermaid diagrams. `include::` shows as a link to the file and is never read; AsciiDoc's raw HTML goes through the same allow-list as Markdown's. Settings › File types can make Kitab the app for AsciiDoc files.
+
 ## [1.8.3] - 2026-11-30
 
 ### Changed

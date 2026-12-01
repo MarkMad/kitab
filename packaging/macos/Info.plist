@@ -43,6 +43,13 @@
       <key>LSItemContentTypes</key><array><string>net.daringfireball.markdown</string></array>
     </dict>
     <dict>
+      <key>CFBundleTypeName</key><string>AsciiDoc document</string>
+      <key>CFBundleTypeRole</key><string>Editor</string>
+      <key>CFBundleTypeIconFile</key><string>doc-md</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key><array><string>dev.t21.kitab.asciidoc</string></array>
+    </dict>
+    <dict>
       <key>CFBundleTypeName</key><string>EPUB book</string>
       <key>CFBundleTypeRole</key><string>Viewer</string>
       <key>CFBundleTypeIconFile</key><string>doc-epub</string>
@@ -106,7 +113,7 @@
       <key>LSItemContentTypes</key><array><string>public.plain-text</string></array>
     </dict>
   </array>
-  <!-- macOS has no system UTI for Markdown, MOBI, FB2, comics, DjVu or XPS: declare them.
+  <!-- macOS has no system UTI for Markdown, AsciiDoc, MOBI, FB2, comics, DjVu or XPS: declare them.
        EPUB (org.idpf.epub-container) and plain text are system types.
        Comics use the identifiers other comic readers (Simple Comic and others) export,
        cx.c3.cbz-archive and so on, not Kitab's own: a second identifier for .cbz took
@@ -123,6 +130,18 @@
         <key>public.filename-extension</key>
         <array><string>md</string><string>markdown</string><string>mdown</string><string>mkd</string></array>
         <key>public.mime-type</key><array><string>text/markdown</string></array>
+      </dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>dev.t21.kitab.asciidoc</string>
+      <key>UTTypeDescription</key><string>AsciiDoc document</string>
+      <key>UTTypeConformsTo</key><array><string>public.plain-text</string></array>
+      <key>UTTypeIconFile</key><string>doc-md</string>
+      <key>UTTypeTagSpecification</key>
+      <dict>
+        <key>public.filename-extension</key>
+        <array><string>adoc</string><string>asciidoc</string></array>
+        <key>public.mime-type</key><array><string>text/x-asciidoc</string></array>
       </dict>
     </dict>
     <dict>

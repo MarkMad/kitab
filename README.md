@@ -178,6 +178,7 @@ SumatraPDF starts sooner and is lighter: it draws with GDI, while Kitab first se
 | DjVu | Scanned books at their own page size; search, select and read aloud when the scan has a text layer; contents from its bookmarks |
 | XPS | Pages at their own size |
 | Markdown | Tables, task lists, footnotes, code with syntax colours, math, Mermaid diagrams, frontmatter |
+| AsciiDoc | `.adoc` and `.asciidoc`, read like Markdown: sections and outline, admonitions, tables, lists, listings with syntax colours, footnotes, cross references, attributes and `ifdef`, STEM math and Mermaid. `include::` shows as a link to the file |
 
 Kitab is a document reader, so it leaves image files to your image viewer.
 
@@ -213,6 +214,7 @@ Kitab is a document reader, so it leaves image files to your image viewer.
 - Edit beside a live preview (Ctrl+E), and it reloads when another editor saves the file
 - Choose the typeface for code
 - READMEs look as they do on GitHub: HTML images keep their width and height, and `align="center"` and `<center>` are followed
+- AsciiDoc files open the same way, with the same outline, editor and live reload
 
 **Marks and notes**
 - Highlight, underline or strike through text, add notes and text boxes
@@ -290,7 +292,7 @@ cargo deny check
 
 Release packages: `python tools/build_release.py`, then `python tools/package.py <version>` (an installer, portable zip, dmg, or on Linux the .tar.gz, .deb, .rpm and .AppImage). The Flatpak builds offline from `packaging/flatpak/dev.t21.kitab.yml`; its header lists the steps.
 
-The tests read a corpus of PDF, EPUB and Markdown fixtures with an `expected.json` oracle. To rebuild it:
+The tests read a corpus of PDF, EPUB, Markdown and AsciiDoc fixtures with an `expected.json` oracle. To rebuild it:
 
 ```powershell
 python -m venv tests\fixtures\tools\.venv
@@ -306,7 +308,7 @@ crates/
   kitab          the app: start-up, first frame, adapters
   kitab-ui       GPUI views: shell, tabs, reader, sidebar, settings
   kitab-mupdf    MuPDF on a pool of worker threads
-  kitab-md       Markdown parsing, sanitising, highlighting, math
+  kitab-md       Markdown and AsciiDoc parsing, sanitising, highlighting, math
   kitab-store    the library database (SQLite), forward-only migrations
   kitab-theme    colour tokens and the themes
   kitab-os       Windows, macOS and Linux glue: data folder, file types, single instance

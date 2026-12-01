@@ -44,6 +44,7 @@ impl Reader {
         }
         let generation = self.watch_gen;
         let path = self.path.clone();
+        let syntax = kitab_md::Syntax::from_path(&path);
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(EVERY).await;
@@ -68,7 +69,7 @@ impl Reader {
                         }
                         let bytes = std::fs::read(&p).ok()?;
                         let text = String::from_utf8_lossy(&bytes).into_owned();
-                        let doc = kitab_md::parse(&text);
+                        let doc = syntax.parse(&text);
                         let lines = markdown::block_lines(&text, &doc);
                         Some((mtime, text, doc, lines))
                     })

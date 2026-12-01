@@ -33,7 +33,7 @@ WIN = ROOT / "packaging" / "windows"
 BRAND = ROOT / "assets" / "brand" / "kitab-1024.png"
 
 # File types that Explorer can print without opening a window (assoc.rs).
-NO_PRINT = {"Kitab.Text", "Kitab.Markdown"}
+NO_PRINT = {"Kitab.Text", "Kitab.Markdown", "Kitab.AsciiDoc"}
 
 
 def sdk_tool(name: str) -> pathlib.Path:

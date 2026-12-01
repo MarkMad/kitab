@@ -134,7 +134,8 @@ pub(crate) fn open_doc(
     if ext.eq_ignore_ascii_case("azw3") {
         return Err(OpenError::Unsupported);
     }
-    // Kitab reads documents, not image files (Markdown has its own reader).
+    // Kitab reads documents, not image files (Markdown and AsciiDoc have
+    // their own reader).
     // Kitab's own print layout of a Markdown document (kitab-md's print
     // module writes it as kitab-print-*.html): laid out like a text file.
     // Other HTML files stay unsupported.
@@ -146,7 +147,9 @@ pub(crate) fn open_doc(
     let format = match by_name {
         _ if looks_like_pdf => Format::Pdf,
         _ if printable => Format::Txt,
-        Some(Format::Image | Format::Markdown) | None => return Err(OpenError::Unsupported),
+        Some(Format::Image | Format::Markdown | Format::AsciiDoc) | None => {
+            return Err(OpenError::Unsupported);
+        }
         Some(f) => f,
     };
     // MuPDF takes UTF-8 paths; on Windows it converts them back to UTF-16.

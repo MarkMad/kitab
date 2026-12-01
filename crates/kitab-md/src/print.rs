@@ -267,13 +267,18 @@ fn block(b: &Block, out: &mut String, assets: &dyn PrintAssets) {
                 Some(Align::Right) => " style=\"text-align:right\"",
                 _ => "",
             };
-            out.push_str("<table><thead><tr>");
-            for (i, cell) in head.iter().enumerate() {
-                out.push_str(&format!("<th{}>", align(i)));
-                inlines(cell, out, assets);
-                out.push_str("</th>");
+            out.push_str("<table>");
+            // AsciiDoc tables may have no header row.
+            if !head.is_empty() {
+                out.push_str("<thead><tr>");
+                for (i, cell) in head.iter().enumerate() {
+                    out.push_str(&format!("<th{}>", align(i)));
+                    inlines(cell, out, assets);
+                    out.push_str("</th>");
+                }
+                out.push_str("</tr></thead>");
             }
-            out.push_str("</tr></thead><tbody>");
+            out.push_str("<tbody>");
             for row in rows {
                 out.push_str("<tr>");
                 for (i, cell) in row.iter().enumerate() {
@@ -323,6 +328,21 @@ mod tests {
                 mono_font: "monospace",
             },
         )
+    }
+
+    #[test]
+    fn asciidoc_prints_with_a_headerless_table() {
+        let doc = crate::parse_asciidoc("= Title\n\n|===\n|a |b\n|===\n\nNOTE: *Mind* it.\n");
+        let h = to_print_html(
+            &doc,
+            &PrintStyle {
+                body_font: "serif",
+                mono_font: "monospace",
+            },
+        );
+        assert!(h.contains("<h1>Title</h1>"), "{h}");
+        assert!(h.contains("<table><tbody>"), "no empty header row: {h}");
+        assert!(h.contains("<b>Mind</b>"), "{h}");
     }
 
     #[test]

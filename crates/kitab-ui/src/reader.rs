@@ -783,9 +783,10 @@ impl Reader {
         .detach();
     }
 
-    /// Read and parse a Markdown file off the UI thread.
+    /// Read and parse a Markdown (or AsciiDoc) file off the UI thread.
     fn open_markdown(&mut self, cx: &mut Context<Self>) {
         let (library, path) = (self.library.clone(), self.path.clone());
+        let syntax = kitab_md::Syntax::from_path(&path);
         cx.spawn(async move |this, cx| {
             let loaded = cx
                 .background_spawn(async move {
@@ -798,9 +799,12 @@ impl Reader {
                     let mtime = meta.modified().ok();
                     let bytes = std::fs::read(&path).map_err(|_| OpenError::NotFound)?;
                     let text = String::from_utf8_lossy(&bytes);
-                    let doc = kitab_md::parse(&text);
+                    let doc = syntax.parse(&text);
                     let info = DocInfo {
-                        format: kitab_core::Format::Markdown,
+                        format: match syntax {
+                            kitab_md::Syntax::Markdown => kitab_core::Format::Markdown,
+                            kitab_md::Syntax::AsciiDoc => kitab_core::Format::AsciiDoc,
+                        },
                         title: doc.title.clone(),
                         author: doc.author.clone(),
                         page_count: doc.blocks.len().max(1) as u32,
@@ -3739,11 +3743,16 @@ fn round_outer<E: Styled>(el: E, radius: Pixels, side: Option<bool>) -> E {
     }
 }
 
+/// Whether the file opens in Kitab's own flowing reader: Markdown, or
+/// AsciiDoc ([`kitab_md::Syntax`] picks the parser).
 pub fn is_markdown_path(path: &std::path::Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .map(|e| e.to_ascii_lowercase())
-        .is_some_and(|e| matches!(e.as_str(), "md" | "markdown" | "mdown" | "mkd" | "mkdn"))
+        .is_some_and(|e| {
+            matches!(e.as_str(), "md" | "markdown" | "mdown" | "mkd" | "mkdn")
+                || kitab_md::ASCIIDOC_EXTENSIONS.contains(&e.as_str())
+        })
 }
 
 #[cfg(test)]

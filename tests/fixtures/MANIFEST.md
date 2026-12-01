@@ -73,6 +73,17 @@ Page counts in `expected.json` are at a 400 × 600 px layout with 11 pt text. Th
 | `10-large.md` | About 1.2 MB, 400 sections, code, tables, Mermaid every 100 sections, `kitab-md-needle-NNN` | Opens without blocking the UI. Outline has 401 entries. Search finds `kitab-md-needle-400`. |
 | `assets/sample.png` | Image used by 01 and 08 | |
 
+## AsciiDoc (`adoc/`)
+
+Written by hand (not by `generate_fixtures.py`). `verify_fixtures.py` counts their headings and Mermaid blocks into `expected.json` › `adoc`, with the text each must show (`needles`) and must not (`absent`).
+
+| File | Covers | Expect |
+|---|---|---|
+| `01-kitchen-sink.adoc` | Header (title, two authors, revision, attributes), every inline style, URLs, `link:`, `mailto:`, `<<xref>>`, `kbd:`/`btn:`/`menu:`, footnotes, bullets, numbers, checklists, description lists, `+` continuation, admonitions, PSV and CSV tables, listings, fences, literal, quote, verse, sidebar, collapsible example, open block, block image, `include::`, discrete heading, `kitab-adoc-needle-1…3` | Byline under the title. Outline has 9 entries (not the discrete one). Admonitions show as labelled quotes. The include shows as a link and is never read. |
+| `02-attributes-conditionals.adoc` | `:sectnums:`, `:idprefix:`/`:idseparator:`, attribute references, escapes and built-ins, `ifdef`/`ifndef` (any, all, one-line), `ifeval`, unsetting | Sections numbered 1, 1.1, 2, 3. Only the `shown` and `eval-true` needles appear. |
+| `03-hostile.adoc` | `javascript:`, `data:` and `file:` links, remote image, `++++` with script, style, iframe and a fixed overlay, `pass:[<script>]`, unclosed marks, nested example blocks, an unclosed literal block | Nothing runs or overlays; unsafe links are plain text; the comment block's needle never shows. |
+| `04-diagrams-math.adoc` | `[mermaid]` and `[source,mermaid]`, `[stem]` with `:stem: latexmath`, `[latexmath]`, inline `stem:`/`latexmath:`/`asciimath:`, `[asciimath]`, `[plantuml]` | Two diagrams drawn, TeX typeset; AsciiMath and PlantUML show as code. |
+
 ## Other formats (`other/`)
 
 Built by `generate_fixtures.py --only-other`. Reflowable files are counted at the EPUB layout (400 × 600 pt, 11 pt, Kitab's Times face) in `expected.json` › `other`.
