@@ -6933,7 +6933,8 @@ fn tab_icon_for(path: &std::path::Path) -> &'static str {
         .and_then(Format::from_extension);
     match format {
         Some(Format::Pdf) => "pdf",
-        Some(Format::Markdown | Format::AsciiDoc) => "markdown",
+        Some(Format::Markdown) => "markdown",
+        Some(Format::AsciiDoc) => "asciidoc",
         Some(Format::Epub | Format::Mobi | Format::Fb2) => "book",
         Some(Format::Cbz | Format::Cbr | Format::Cb7) => "image",
         Some(Format::Txt) => "text",
@@ -6967,7 +6968,7 @@ mod tab_icon_tests {
         assert_eq!(icon("a.zip"), "image");
         assert_eq!(icon("a.docx"), "file");
         assert_eq!(icon("a.MD"), "markdown");
-        assert_eq!(icon("a.adoc"), "markdown");
+        assert_eq!(icon("a.adoc"), "asciidoc");
         assert_eq!(icon("a.epub"), "book");
         assert_eq!(icon("a.fb2"), "book");
         assert_eq!(icon("a.mobi"), "book");

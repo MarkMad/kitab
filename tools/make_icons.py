@@ -38,6 +38,7 @@ DOCS = {
     "pdf": ("PDF", "#C8402A"),
     "epub": ("EPUB", "#2E8B57"),
     "md": ("MD", "#3D6FD1"),
+    "adoc": ("ADOC", "#B0396E"),
     "mobi": ("MOBI", "#8B5A2B"),
     "fb2": ("FB2", "#C2702A"),
     "cbz": ("CBZ", "#7B4FD6"),

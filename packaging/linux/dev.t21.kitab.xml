@@ -15,7 +15,7 @@
   <mime-type type="text/x-asciidoc">
     <comment>AsciiDoc document</comment>
     <sub-class-of type="text/plain"/>
-    <icon name="dev.t21.kitab-md"/>
+    <icon name="dev.t21.kitab-adoc"/>
     <glob pattern="*.adoc"/>
     <glob pattern="*.asciidoc"/>
   </mime-type>

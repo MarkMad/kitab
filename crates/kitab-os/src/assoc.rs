@@ -65,8 +65,7 @@ pub const FILE_TYPES: &[FileType] = &[
         extensions: &["adoc", "asciidoc"],
         prog_id: "Kitab.AsciiDoc",
         description: "AsciiDoc document",
-        // Markdown's document icon: both are text Kitab lays out itself.
-        icon_id: 103,
+        icon_id: 112,
         mime: "text/x-asciidoc",
         uti: "dev.t21.kitab.asciidoc",
         claim_default: true,

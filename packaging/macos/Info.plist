@@ -45,7 +45,7 @@
     <dict>
       <key>CFBundleTypeName</key><string>AsciiDoc document</string>
       <key>CFBundleTypeRole</key><string>Editor</string>
-      <key>CFBundleTypeIconFile</key><string>doc-md</string>
+      <key>CFBundleTypeIconFile</key><string>doc-adoc</string>
       <key>LSHandlerRank</key><string>Alternate</string>
       <key>LSItemContentTypes</key><array><string>dev.t21.kitab.asciidoc</string></array>
     </dict>
@@ -136,7 +136,7 @@
       <key>UTTypeIdentifier</key><string>dev.t21.kitab.asciidoc</string>
       <key>UTTypeDescription</key><string>AsciiDoc document</string>
       <key>UTTypeConformsTo</key><array><string>public.plain-text</string></array>
-      <key>UTTypeIconFile</key><string>doc-md</string>
+      <key>UTTypeIconFile</key><string>doc-adoc</string>
       <key>UTTypeTagSpecification</key>
       <dict>
         <key>public.filename-extension</key>
