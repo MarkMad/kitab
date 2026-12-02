@@ -885,6 +885,7 @@ impl Reader {
                         col_widths: Default::default(),
                         col_seen: Default::default(),
                         hbars: Default::default(),
+                        pinned_hbar: Default::default(),
                         from_book,
                     });
                     this.start_watch(cx);
@@ -1052,6 +1053,7 @@ impl Reader {
                         col_widths: Default::default(),
                         col_seen: Default::default(),
                         hbars: Default::default(),
+                        pinned_hbar: Default::default(),
                         from_book: false,
                     });
                     this.start_watch(cx);

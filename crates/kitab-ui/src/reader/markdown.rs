@@ -59,6 +59,9 @@ pub(super) struct MdState {
     /// The wide tables and code blocks drawn (their `code_scroll` keys), for
     /// the scroll bar pinned to the bottom of the window (`sticky_hbar`).
     pub hbars: std::rc::Rc<std::cell::RefCell<Vec<u64>>>,
+    /// The block whose bar `sticky_hbar` is showing: its own bar hides
+    /// meanwhile, so the two never show at once.
+    pub pinned_hbar: std::rc::Rc<Cell<Option<u64>>>,
     /// A text file that was showing as a book: Back to book (or Esc)
     /// shows it as one again.
     pub from_book: bool,
@@ -121,6 +124,8 @@ struct Draw<'a> {
     /// The table column whose edge is being dragged.
     coldrag: Option<(u64, usize)>,
     hbars: std::rc::Rc<std::cell::RefCell<Vec<u64>>>,
+    /// The block whose bar is pinned to the bottom of the window.
+    pinned: Option<u64>,
 }
 
 impl Draw<'_> {
@@ -257,6 +262,7 @@ impl Reader {
     /// the list lays its blocks out after this.
     pub(super) fn sticky_hbar(&self, st: &Style, cx: &mut Context<Self>) -> Option<AnyElement> {
         let md = self.md.as_ref()?;
+        md.pinned_hbar.set(None);
         if md.edit.is_some() || self.status != super::Status::Open {
             md.hbars.borrow_mut().clear();
             return None;
@@ -289,13 +295,34 @@ impl Reader {
             st,
             cx,
         )?;
+        md.pinned_hbar.set(Some(key));
         Some(
             gpui::anchored()
                 .position(gpui::point(b.left(), floor - px(18.0)))
                 .child(
                     div()
                         .id("md-sticky-hbar")
+                        // Keeps clicks off the page under it, but hides the
+                        // pointer from the reader too: follow a thumb drag
+                        // (and its release) here while over the bar.
                         .occlude()
+                        .on_mouse_move(cx.listener(|r, e: &gpui::MouseMoveEvent, _, cx| {
+                            let Some(g) = r.md_hdrag else { return };
+                            if e.pressed_button == Some(gpui::MouseButton::Left) {
+                                r.md_hdrag_to(g, f32::from(e.position.x), cx);
+                            } else {
+                                r.md_hdrag = None;
+                                cx.notify();
+                            }
+                        }))
+                        .on_mouse_up(
+                            gpui::MouseButton::Left,
+                            cx.listener(|r, _, _, cx| {
+                                if r.md_hdrag.take().is_some() {
+                                    cx.notify();
+                                }
+                            }),
+                        )
                         .w(b.size.width)
                         .pt(px(6.0))
                         .rounded(px(9.0))
@@ -406,6 +433,7 @@ impl Reader {
             col_seen: md.col_seen.clone(),
             coldrag: self.md_coldrag.as_ref().map(|g| (g.key, g.col)),
             hbars: md.hbars.clone(),
+            pinned: md.pinned_hbar.get(),
         };
         let el = block_el(&d, block, 0, cx);
         // HTML around it can centre or right-align it (a README's top, as
@@ -836,6 +864,7 @@ fn code_el(
     if bar.is_some() {
         d.hbars.borrow_mut().push(code_key);
     }
+    let bar = bar.map(|b| own_hbar(d, code_key, b));
     div()
         .mb(d.px(16.0))
         .rounded(px(10.0))
@@ -969,6 +998,16 @@ fn code_el(
         )
         .children(bar)
         .into_any_element()
+}
+
+/// A block's own scroll bar, or while the same bar is pinned to the bottom
+/// of the window, an empty space its size (so nothing moves).
+fn own_hbar(d: &Draw, key: u64, bar: AnyElement) -> AnyElement {
+    if d.pinned == Some(key) {
+        div().mx(px(12.0)).mb(px(6.0)).h(px(6.0)).into_any_element()
+    } else {
+        bar
+    }
 }
 
 /// The sideways scroll bar under a code block or a table, when it's wider
@@ -1373,8 +1412,12 @@ fn table_el(
     // show there's more and to drag (as code blocks do).
     let scroll = d.code_scroll.borrow_mut().entry(key).or_default().clone();
     // A little air between the last row and the bar.
-    let bar = code_hbar(key, &scroll, d.hdrag == Some(key), st, cx)
-        .map(|b| div().pt(px(6.0)).child(b).into_any_element());
+    let bar = code_hbar(key, &scroll, d.hdrag == Some(key), st, cx).map(|b| {
+        div()
+            .pt(px(6.0))
+            .child(own_hbar(d, key, b))
+            .into_any_element()
+    });
     if bar.is_some() {
         d.hbars.borrow_mut().push(key);
     }
