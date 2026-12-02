@@ -653,6 +653,22 @@ mod line_height_tests {
 }
 
 #[cfg(test)]
+mod split_tests {
+    use super::*;
+
+    #[test]
+    fn each_side_keeps_its_least_width() {
+        // 1000 px: 240 each side at least.
+        assert_eq!(split_share(0.5, 1000.0), 0.5);
+        assert!((split_share(0.05, 1000.0) - 0.24).abs() < 1e-6);
+        assert!((split_share(0.99, 1000.0) - 0.76).abs() < 1e-6);
+        // Too narrow for both: half each. Before the first layout too.
+        assert_eq!(split_share(0.8, 400.0), 0.5);
+        assert_eq!(split_share(0.8, 0.0), 0.5);
+    }
+}
+
+#[cfg(test)]
 mod sync_tests {
     use super::*;
 
@@ -693,6 +709,9 @@ mod sync_tests {
 }
 
 thread_local! {
+    /// The editor's share of the width beside the preview: dragged by the
+    /// line between them, kept for every tab until Kitab closes.
+    static EDIT_SPLIT: Cell<f32> = const { Cell::new(0.5) };
     /// The editor's font, noted each time it draws (Settings can change it),
     /// for measuring lines between draws.
     static EDITOR_FONT: std::cell::RefCell<gpui::SharedString> =
@@ -1658,8 +1677,10 @@ impl Reader {
                     .h(px(line_px()))
                     .w_full()
                     .flex()
-                    // Room for the minimap on the right (text and data files).
-                    .pr(px(edit.minimap_w()))
+                    // Room on the right for the scroll bar, which is drawn over
+                    // the lines, and the minimap (text and data files): the
+                    // text column ends where `text_width` says it does.
+                    .pr(px(edit.minimap_w() + BAR))
                     .when(ix == caret_line && focused, |d| {
                         d.bg(st.c(|c| c.hover).opacity(0.6))
                     })
@@ -2169,6 +2190,109 @@ impl Reader {
                 .size_full(),
             )
             .into_any_element()
+    }
+}
+
+/// Neither the editor nor the preview gets narrower than this when the line
+/// between them is dragged.
+const PANE_MIN: f32 = 240.0;
+
+/// The editor's share of `total` pixels for share `want`: each side keeps at
+/// least [`PANE_MIN`] (both get half when there isn't room for that).
+fn split_share(want: f32, total: f32) -> f32 {
+    if total < PANE_MIN * 2.0 {
+        return 0.5;
+    }
+    let min = PANE_MIN / total;
+    want.clamp(min, 1.0 - min)
+}
+
+impl Reader {
+    /// The editor beside the preview, with the line between them to drag:
+    /// the resize cursor over it (and all the way while it's held), a
+    /// double-click puts it back in the middle.
+    pub(super) fn split_view(
+        &self,
+        editor: AnyElement,
+        preview: AnyElement,
+        st: &Style,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let total = self.split_w.get();
+        let share = split_share(EDIT_SPLIT.with(Cell::get), total);
+        let held = self.split_drag.is_some();
+        let accent = st.c(|c| c.accent);
+        let width = self.split_w.clone();
+        div()
+            .relative()
+            .flex()
+            .size_full()
+            .when(held, |d| d.cursor(gpui::CursorStyle::ResizeColumn))
+            .child(
+                canvas(
+                    move |b, _, _| width.set(f32::from(b.size.width)),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+            )
+            .child(
+                div()
+                    .w(gpui::relative(share))
+                    .flex_none()
+                    .h_full()
+                    .child(editor),
+            )
+            .child(div().flex_1().min_w_0().h_full().relative().child(preview))
+            // The handle sits just right of the editor's border, over the
+            // preview's margin, so it never covers the editor's scroll bar.
+            .child(
+                div()
+                    .id("editor-split")
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(gpui::relative(share))
+                    .ml(px(-1.0))
+                    .w(px(6.0))
+                    .cursor(gpui::CursorStyle::ResizeColumn)
+                    .when(held, |d| d.bg(accent.opacity(0.6)))
+                    .when(!held, |d| d.hover(|h| h.bg(accent.opacity(0.35))))
+                    .tip("Drag to resize. Double-click to split evenly")
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|r, e: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            if e.click_count >= 2 {
+                                r.split_drag = None;
+                                EDIT_SPLIT.with(|s| s.set(0.5));
+                            } else {
+                                let from = split_share(EDIT_SPLIT.with(Cell::get), r.split_w.get());
+                                r.split_drag = Some(super::SplitDrag {
+                                    from_x: f32::from(e.position.x),
+                                    from,
+                                });
+                            }
+                            cx.notify();
+                        }),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// The line between the editor and the preview dragged to pointer x `x`.
+    pub(super) fn split_drag_to(&mut self, g: super::SplitDrag, x: f32, cx: &mut Context<Self>) {
+        let total = self.split_w.get();
+        if total <= 0.0 {
+            return;
+        }
+        let share = split_share(g.from + (x - g.from_x) / total, total);
+        if (share - EDIT_SPLIT.with(Cell::get)).abs() > f32::EPSILON {
+            EDIT_SPLIT.with(|s| s.set(share));
+            cx.notify();
+        }
     }
 }
 

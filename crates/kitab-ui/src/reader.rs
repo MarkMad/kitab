@@ -43,6 +43,14 @@ pub(crate) struct HDrag {
     from_offset: f32,
 }
 
+/// The line between the editor and the preview being dragged: where the
+/// pointer was and the editor's share of the width then.
+#[derive(Clone, Copy)]
+pub(crate) struct SplitDrag {
+    from_x: f32,
+    from: f32,
+}
+
 /// A Markdown table's column edge being dragged: which table and column,
 /// where the pointer was, and every column's width then (window pixels).
 #[derive(Clone)]
@@ -336,6 +344,10 @@ pub struct Reader {
     md_hdrag: Option<HDrag>,
     /// A Markdown table's column edge being dragged.
     md_coldrag: Option<ColDrag>,
+    /// The line between the editor and the preview being dragged.
+    split_drag: Option<SplitDrag>,
+    /// The editor and preview's width together, as last drawn (pixels).
+    split_w: Rc<Cell<f32>>,
     /// Markdown's text scale when the file has no zoom of its own
     /// (Settings › Reading › Markdown text size); followed each frame.
     md_base: f32,
@@ -603,6 +615,8 @@ impl Reader {
             md_sel: md_select::MdSelect::default(),
             md_hdrag: None,
             md_coldrag: None,
+            split_drag: None,
+            split_w: Rc::new(Cell::new(0.0)),
             md_base: f32::from(Style::get(cx).md_text) / 100.0,
             dock: dock::DockState::default(),
             top_inset: 0.0,
@@ -3367,6 +3381,14 @@ impl Reader {
                         cx.notify();
                     }
                 }
+                if let Some(g) = r.split_drag {
+                    if e.pressed_button == Some(MouseButton::Left) {
+                        r.split_drag_to(g, f32::from(e.position.x), cx);
+                    } else {
+                        r.split_drag = None;
+                        cx.notify();
+                    }
+                }
                 if let Some(g) = r.md_coldrag.clone() {
                     if e.pressed_button == Some(MouseButton::Left) {
                         r.md_coldrag_to(&g, f32::from(e.position.x), cx);
@@ -3409,6 +3431,9 @@ impl Reader {
                         cx.notify();
                     }
                     if r.md_coldrag.take().is_some() {
+                        cx.notify();
+                    }
+                    if r.split_drag.take().is_some() {
                         cx.notify();
                     }
                     r.markup_up(cx);
@@ -3459,12 +3484,7 @@ impl Reader {
                 let body = match self.editor_view(&st, window, cx) {
                     // A data or text file: the editor alone.
                     Some(editor) if code => editor,
-                    Some(editor) => div()
-                        .flex()
-                        .size_full()
-                        .child(div().w(gpui::relative(0.5)).h_full().child(editor))
-                        .child(div().flex_1().min_w_0().h_full().relative().child(pages))
-                        .into_any_element(),
+                    Some(editor) => self.split_view(editor, pages.into_any_element(), &st, cx),
                     None => pages.into_any_element(),
                 };
                 let hand = self.hand_on();
