@@ -839,10 +839,30 @@ impl Workspace {
                     Err(e) if manual => UpdateState::Failed(e),
                     Err(_) => before,
                 };
+                ws.install_automatically(manual, cx);
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// Settings › About › Install updates automatically (on by default):
+    /// a newer release that a check found downloads in the background and
+    /// goes in when Kitab quits, as if Install had been pressed. Not where
+    /// Kitab can't install itself (`install::supported`), and not a version
+    /// put off with Skip this version unless Check now found it.
+    fn install_automatically(&mut self, manual: bool, cx: &mut Context<Self>) {
+        let UpdateState::Available(r) = &self.system.update else {
+            return;
+        };
+        let st = Style::get(cx);
+        if !st.auto_update
+            || kitab_os::install::supported().is_none()
+            || (!manual && r.version == st.skipped_update)
+        {
+            return;
+        }
+        self.start_install(!manual, cx);
     }
 
     /// The title bar's Update pill: the update's notes, in a dialog. From
@@ -865,16 +885,18 @@ impl Workspace {
         }
     }
 
-    /// Scoop: copy `scoop update kitab` for the terminal. Scoop can't
-    /// replace Kitab while it's open, so the toast says to quit first.
+    /// Scoop or Homebrew: copy its update command for the terminal. Neither
+    /// can replace Kitab while it's open, so the toast says to quit first.
     pub(crate) fn copy_scoop_update(&mut self, cx: &mut Context<Self>) {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-            kitab_os::update::SCOOP_UPDATE.to_string(),
+            kitab_os::update::package_command()
+                .unwrap_or_default()
+                .to_string(),
         ));
         self.toast(
             format!(
                 "Copied. Quit Kitab, then run {} in a terminal",
-                kitab_os::update::SCOOP_UPDATE
+                kitab_os::update::package_command().unwrap_or_default()
             ),
             false,
             None,
@@ -902,7 +924,8 @@ impl Workspace {
     }
 
     /// Download: the release page in the browser, where Kitab can't
-    /// install the update itself (the portable zip, Scoop, Linux).
+    /// install the update itself (Scoop, Linux packages other than the
+    /// AppImage).
     fn download_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(r) = self.system.update.release() {
             cx.open_url(&r.url);
@@ -912,8 +935,14 @@ impl Workspace {
 
     /// Install: download the update and check it against the release's
     /// checksums, in the background. It then waits for Kitab to quit (or
-    /// Restart now). Only ever on this click: Kitab never installs by itself.
+    /// Restart now).
     pub(crate) fn install_update(&mut self, cx: &mut Context<Self>) {
+        self.start_install(false, cx);
+    }
+
+    /// Install, pressed or automatic (`quiet`: a failed download says
+    /// nothing, and the Update pill stays for the next try).
+    fn start_install(&mut self, quiet: bool, cx: &mut Context<Self>) {
         let UpdateState::Available(r) = &self.system.update else {
             return;
         };
@@ -934,7 +963,11 @@ impl Workspace {
                     Ok(_) => ws.system.update = UpdateState::Ready(r),
                     Err(e) => {
                         ws.system.update = UpdateState::Available(r);
-                        ws.toast(e, true, None, cx);
+                        if quiet {
+                            log::warn!("automatic update download failed: {e}");
+                        } else {
+                            ws.toast(e, true, None, cx);
+                        }
                     }
                 }
                 cx.notify();
@@ -1208,9 +1241,12 @@ impl Workspace {
                         _ if can_install => dialog_button(st, "update-install", "Install", true)
                             .tip("Download the update and check it; it goes in when Kitab restarts")
                             .on_click(cx.listener(|ws, _, _, cx| ws.install_update(cx))),
-                        _ if kitab_os::update::scoop() => {
+                        _ if kitab_os::update::package_command().is_some() => {
                             dialog_button(st, "update-scoop", "Copy update command", true)
-                                .tip("Scoop installed Kitab: quit it, then run scoop update kitab in a terminal")
+                                .tip(format!(
+                                    "Quit Kitab, then run {} in a terminal",
+                                    kitab_os::update::package_command().unwrap_or_default()
+                                ))
                                 .on_click(cx.listener(|ws, _, window, cx| {
                                     ws.copy_scoop_update(cx);
                                     ws.close_update(window, cx);

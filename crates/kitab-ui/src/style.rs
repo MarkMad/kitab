@@ -48,8 +48,10 @@ pub struct Style {
     /// Right-click tools in the file manager (None: Kitab's default).
     pub context_menu: Option<bool>,
     pub status_items: crate::settings::StatusItems,
-    /// Check for updates automatically (opt-in).
+    /// Check for updates automatically (on by default).
     pub update_check: bool,
+    /// Download and install updates by themselves (on by default).
+    pub auto_update: bool,
     /// The release put off with Later.
     pub skipped_update: String,
     /// The scroll bar on the right of the pages.
@@ -219,6 +221,7 @@ impl Style {
             context_menu: s.context_menu,
             status_items: s.status_items,
             update_check: s.update_check,
+            auto_update: s.auto_update,
             skipped_update: s.skipped_update.clone(),
             scroll_bar: s.scroll_bar,
             scroll_bar_fade: s.scroll_bar_fade,
@@ -338,6 +341,7 @@ impl Style {
             context_menu: self.context_menu,
             status_items: self.status_items,
             update_check: self.update_check,
+            auto_update: self.auto_update,
             skipped_update: self.skipped_update.clone(),
             scroll_bar: self.scroll_bar,
             scroll_bar_fade: self.scroll_bar_fade,

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Install an update from inside Kitab (the update dialog's Install). Only
-//! when the user presses it: download the release's installer for this
+//! Install an update from inside Kitab: when the user presses Install, or by
+//! itself once a check finds one while Settings › About › Install updates
+//! automatically is on (the default). Download the release's file for this
 //! computer, check it against the release's `SHA256SUMS.txt`, and keep it
 //! ready. It goes in when Kitab quits (Restart now quits and opens the new
 //! version), so nothing is replaced while Kitab is running.
@@ -10,11 +11,17 @@
 //!   over the old version, after Windows' administrator prompt (Kitab is in
 //!   Program Files; 1.6.3 and older were per user, and that setup moves
 //!   them there).
+//! - Windows, the portable zip (a `portable` file next to `kitab.exe`): the
+//!   new zip's files are copied over the old ones in that folder. `data\`,
+//!   which isn't in the zip, stays as it is. Only where Kitab can write.
 //! - macOS: the new `Kitab.app` from the release's disk image replaces the
 //!   running one where it is (usually /Applications).
+//! - Linux, the AppImage: the new AppImage takes the old file's place (and
+//!   name), when Kitab can write to its folder.
 //!
-//! Elsewhere (the portable zip, Scoop, Linux packages) [`supported`] is
-//! `None` and Download opens the release page as before. The Microsoft Store
+//! Elsewhere [`supported`] is `None`: Scoop and Homebrew copies offer their
+//! update command (`update::package_command`), and the .deb, .rpm and
+//! .tar.gz open the release page with Download. The Microsoft Store
 //! and Flatpak update Kitab themselves (`update::managed_by`).
 
 use sha2::{Digest, Sha256};
@@ -31,8 +38,12 @@ const MAX_DOWNLOAD: &str = "524288000";
 pub enum Method {
     /// Windows: run the release's setup program silently.
     WindowsSetup { exe: PathBuf },
+    /// Windows, the portable zip: copy the new files over this folder.
+    WindowsPortable { exe: PathBuf, dir: PathBuf },
     /// macOS: replace this `.app` bundle with the release's.
     MacBundle { app: PathBuf },
+    /// Linux: replace this AppImage file with the release's.
+    AppImage { file: PathBuf },
 }
 
 /// An update downloaded, checked and ready to go in when Kitab quits.
@@ -40,7 +51,8 @@ pub enum Method {
 pub struct Staged {
     pub version: String,
     method: Method,
-    /// The setup program (Windows) or the unpacked `Kitab.app` (macOS).
+    /// The setup program (Windows), the unpacked `Kitab` folder (portable),
+    /// the unpacked `Kitab.app` (macOS) or the new AppImage.
     payload: PathBuf,
 }
 
@@ -58,6 +70,11 @@ pub fn supported() -> Option<Method> {
             if crate::update::managed_by().is_some() {
                 return None;
             }
+            if cfg!(target_os = "linux") {
+                // The AppImage runtime names its own file; anything else
+                // (.deb, .rpm, .tar.gz) is the package manager's or the user's.
+                return appimage_method(&PathBuf::from(std::env::var_os("APPIMAGE")?));
+            }
             method_for(&std::env::current_exe().ok()?)
         })
         .clone()
@@ -67,29 +84,38 @@ fn method_for(exe: &Path) -> Option<Method> {
     if cfg!(windows) {
         let dir = exe.parent()?;
         let text = dir.to_string_lossy().to_lowercase();
-        // Scoop has its own `scoop update`; the portable zip has no uninstaller.
-        if text.contains("\\scoop\\")
-            || crate::update::scoop()
-            || !dir.join("unins000.exe").is_file()
-        {
+        // Scoop has its own `scoop update`.
+        if text.contains("\\scoop\\") || crate::update::scoop() {
+            return None;
+        }
+        // The portable zip: its files are replaced in place, so Kitab must
+        // be able to write in its folder.
+        if dir.join("portable").is_file() {
+            return writable(dir).then(|| Method::WindowsPortable {
+                exe: exe.to_path_buf(),
+                dir: dir.to_path_buf(),
+            });
+        }
+        // Not installed by the setup program either: leave it be.
+        if !dir.join("unins000.exe").is_file() {
             return None;
         }
         Some(Method::WindowsSetup {
             exe: exe.to_path_buf(),
         })
     } else if cfg!(target_os = "macos") {
+        // Homebrew has its own `brew upgrade --cask kitab`.
+        if crate::update::homebrew() {
+            return None;
+        }
         // …/Kitab.app/Contents/MacOS/kitab
         let app = exe.parent()?.parent()?.parent()?;
         if app.extension().is_none_or(|e| e != "app") {
             return None;
         }
-        let parent = app.parent()?;
         // The bundle is swapped inside its folder: that needs write access
         // (an admin account has it for /Applications; a standard one may not).
-        let probe = parent.join(".kitab-update-probe");
-        std::fs::write(&probe, b"").ok()?;
-        let _ = std::fs::remove_file(&probe);
-        Some(Method::MacBundle {
+        writable(app.parent()?).then(|| Method::MacBundle {
             app: app.to_path_buf(),
         })
     } else {
@@ -97,10 +123,45 @@ fn method_for(exe: &Path) -> Option<Method> {
     }
 }
 
+/// Linux: the AppImage at `file`, when the new one can take its place.
+fn appimage_method(file: &Path) -> Option<Method> {
+    let name = file.file_name()?.to_string_lossy().to_lowercase();
+    if !name.ends_with(".appimage") || !file.is_file() {
+        return None;
+    }
+    writable(file.parent()?).then(|| Method::AppImage {
+        file: file.to_path_buf(),
+    })
+}
+
+/// Whether Kitab can make and remove a file in `dir`.
+fn writable(dir: &Path) -> bool {
+    let probe = dir.join(".kitab-update-probe");
+    let ok = std::fs::write(&probe, b"").is_ok();
+    let _ = std::fs::remove_file(&probe);
+    ok
+}
+
 /// The release file for this computer: the setup program or the disk image.
 pub fn asset_name(version: &str, method: &Method) -> String {
     match method {
         Method::WindowsSetup { .. } => format!("Kitab_{version}_x64_setup.exe"),
+        Method::WindowsPortable { .. } => {
+            let arch = if cfg!(target_arch = "aarch64") {
+                "arm64"
+            } else {
+                "x64"
+            };
+            format!("Kitab_{version}_{arch}_portable.zip")
+        }
+        Method::AppImage { .. } => {
+            let arch = if cfg!(target_arch = "aarch64") {
+                "aarch64"
+            } else {
+                "x86_64"
+            };
+            format!("Kitab_{version}_{arch}.AppImage")
+        }
         Method::MacBundle { .. } => {
             let arch = if cfg!(target_arch = "aarch64") {
                 "aarch64"
@@ -151,7 +212,12 @@ pub fn download(version: &str, method: &Method) -> Result<Staged, String> {
 
     let payload = match method {
         Method::WindowsSetup { .. } => file,
+        Method::WindowsPortable { .. } => unpack_zip(&file, &dir)?,
         Method::MacBundle { .. } => unpack_dmg(&file, &dir)?,
+        Method::AppImage { .. } => {
+            make_executable(&file)?;
+            file
+        }
     };
     let staged = Staged {
         version: version.to_string(),
@@ -236,6 +302,45 @@ fn sha256_file(path: &Path) -> Result<String, String> {
         .collect())
 }
 
+/// The portable zip: unpack it into `dir` with Windows' own `tar.exe` (in
+/// Windows 10 1803 and later, like curl) and return its `Kitab` folder.
+/// bsdtar refuses entries that would land outside `dir`.
+fn unpack_zip(zip: &Path, dir: &Path) -> Result<PathBuf, String> {
+    let out = dir.join("unpacked");
+    let _ = std::fs::remove_dir_all(&out);
+    std::fs::create_dir_all(&out).map_err(|_| "Couldn't make a folder for the update")?;
+    let tar = std::env::var_os("SystemRoot")
+        .map(|r| PathBuf::from(r).join("System32").join("tar.exe"))
+        .filter(|p| p.is_file())
+        .ok_or_else(|| "Couldn't unpack the update (tar isn't available)".to_string())?;
+    let mut cmd = std::process::Command::new(tar);
+    cmd.arg("-xf").arg(zip).arg("-C").arg(&out);
+    no_window(&mut cmd);
+    let ok = cmd.status().is_ok_and(|s| s.success());
+    let _ = std::fs::remove_file(zip);
+    let app = out.join("Kitab");
+    if ok && app.join("kitab.exe").is_file() && app.join("portable").is_file() {
+        Ok(app)
+    } else {
+        Err("The update couldn't be unpacked".into())
+    }
+}
+
+/// The AppImage: make the download runnable.
+fn make_executable(file: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755))
+            .map_err(|_| "The update couldn't be made runnable".to_string())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = file;
+        Ok(())
+    }
+}
+
 /// macOS: copy `Kitab.app` out of the disk image into `dir`.
 fn unpack_dmg(dmg: &Path, dir: &Path) -> Result<PathBuf, String> {
     let mount = dir.join("mnt");
@@ -277,6 +382,28 @@ Start-Process -FilePath $env:KITAB_SETUP -ArgumentList '/VERYSILENT','/SUPPRESSM
 Remove-Item -LiteralPath $env:KITAB_SETUP -ErrorAction SilentlyContinue; \
 if ($env:KITAB_RELAUNCH -eq '1') { Start-Process -FilePath $env:KITAB_EXE }";
 
+/// Windows portable helper: wait for Kitab to close, copy the new files over
+/// the old ones, open Kitab again if asked. robocopy retries a file that is
+/// still in use (`bin\kitab.exe` in an open terminal); /E adds and replaces
+/// but never deletes, so `data\` stays; /IS /IT replace a file even when its
+/// size and time match the old one's.
+const PORTABLE_HELPER: &str = "$p = Get-Process -Id $env:KITAB_PID -ErrorAction SilentlyContinue; \
+if ($p) { $p.WaitForExit(60000) | Out-Null }; \
+& (Join-Path $env:SystemRoot 'System32\\robocopy.exe') $env:KITAB_NEW $env:KITAB_DIR /E /IS /IT /R:30 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null; \
+if ($LASTEXITCODE -lt 8) { Remove-Item -LiteralPath $env:KITAB_NEW -Recurse -Force -ErrorAction SilentlyContinue }; \
+if ($env:KITAB_RELAUNCH -eq '1') { Start-Process -FilePath $env:KITAB_EXE }";
+
+/// AppImage helper: wait for Kitab to close, copy the new AppImage next to
+/// the old one and rename it into its place (so the old file is never half
+/// replaced), then open it if asked. Arguments: pid, new file, installed
+/// file, relaunch.
+const APPIMAGE_HELPER: &str = r#"pid=$1; new=$2; file=$3; relaunch=$4
+while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done
+next="$file.kitab-update"
+if cp -f "$new" "$next" && chmod 755 "$next" && mv -f "$next" "$file"; then rm -f "$new"; else rm -f "$next"; exit 1; fi
+[ "$relaunch" = 1 ] && setsid "$file" >/dev/null 2>&1 < /dev/null &
+exit 0"#;
+
 /// macOS helper: wait for Kitab to close, put the new bundle in the old one's
 /// place (the old one is moved aside first and put back if that fails), then
 /// open it if asked. Arguments: pid, new bundle, installed bundle, relaunch.
@@ -300,16 +427,7 @@ fn spawn_installer(staged: &Staged, relaunch: bool) -> std::io::Result<()> {
     let relaunch = if relaunch { "1" } else { "0" };
     match &staged.method {
         Method::WindowsSetup { exe } => {
-            let ps = std::env::var_os("SystemRoot")
-                .map(|r| {
-                    PathBuf::from(r)
-                        .join("System32")
-                        .join("WindowsPowerShell")
-                        .join("v1.0")
-                        .join("powershell.exe")
-                })
-                .unwrap_or_else(|| "powershell.exe".into());
-            let mut cmd = std::process::Command::new(ps);
+            let mut cmd = std::process::Command::new(powershell());
             cmd.args([
                 "-NoProfile",
                 "-NonInteractive",
@@ -327,6 +445,36 @@ fn spawn_installer(staged: &Staged, relaunch: bool) -> std::io::Result<()> {
             no_window(&mut cmd);
             cmd.spawn().map(|_| ())
         }
+        Method::WindowsPortable { exe, dir } => {
+            let mut cmd = std::process::Command::new(powershell());
+            cmd.args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                PORTABLE_HELPER,
+            ])
+            .env("KITAB_PID", &pid)
+            .env("KITAB_NEW", &staged.payload)
+            .env("KITAB_DIR", dir)
+            .env("KITAB_EXE", exe)
+            .env("KITAB_RELAUNCH", relaunch);
+            no_window(&mut cmd);
+            cmd.spawn().map(|_| ())
+        }
+        Method::AppImage { file } => std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg(APPIMAGE_HELPER)
+            .arg("kitab-update")
+            .arg(&pid)
+            .arg(&staged.payload)
+            .arg(file)
+            .arg(relaunch)
+            .spawn()
+            .map(|_| ()),
         Method::MacBundle { app } => std::process::Command::new("/bin/sh")
             .arg("-c")
             .arg(MAC_HELPER)
@@ -338,6 +486,19 @@ fn spawn_installer(staged: &Staged, relaunch: bool) -> std::io::Result<()> {
             .spawn()
             .map(|_| ()),
     }
+}
+
+/// Windows PowerShell, by full path.
+fn powershell() -> PathBuf {
+    std::env::var_os("SystemRoot")
+        .map(|r| {
+            PathBuf::from(r)
+                .join("System32")
+                .join("WindowsPowerShell")
+                .join("v1.0")
+                .join("powershell.exe")
+        })
+        .unwrap_or_else(|| "powershell.exe".into())
 }
 
 #[cfg_attr(not(windows), allow(unused_variables))]
@@ -386,6 +547,34 @@ mod tests {
             app: "/Applications/Kitab.app".into(),
         };
         assert!(asset_name("0.7.0", &mac).ends_with(".dmg"));
+        let portable = Method::WindowsPortable {
+            exe: "kitab.exe".into(),
+            dir: ".".into(),
+        };
+        assert!(asset_name("0.7.0", &portable).starts_with("Kitab_0.7.0_"));
+        assert!(asset_name("0.7.0", &portable).ends_with("_portable.zip"));
+        let appimage = Method::AppImage {
+            file: "Kitab.AppImage".into(),
+        };
+        assert!(asset_name("0.7.0", &appimage).starts_with("Kitab_0.7.0_"));
+        assert!(asset_name("0.7.0", &appimage).ends_with(".AppImage"));
+    }
+
+    #[test]
+    fn only_an_appimage_replaces_itself() {
+        let dir = std::env::temp_dir().join(format!("kitab-appimage-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("Kitab_1.0.0_x86_64.AppImage");
+        assert_eq!(appimage_method(&file), None);
+        std::fs::write(&file, b"").unwrap();
+        assert_eq!(
+            appimage_method(&file),
+            Some(Method::AppImage { file: file.clone() })
+        );
+        let other = dir.join("kitab");
+        std::fs::write(&other, b"").unwrap();
+        assert_eq!(appimage_method(&other), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -417,13 +606,39 @@ mod tests {
         let _ = std::fs::remove_dir_all(std::env::temp_dir().join("kitab-update"));
     }
 
+    /// Downloads a real release's portable zip from GitHub and unpacks it.
+    /// Run by hand: `cargo test -p kitab-os -- --ignored real_portable`.
     #[cfg(windows)]
     #[test]
-    fn a_portable_copy_cannot_update_itself() {
+    #[ignore]
+    fn a_real_portable_release_downloads_and_unpacks() {
+        let method = Method::WindowsPortable {
+            exe: "kitab.exe".into(),
+            dir: ".".into(),
+        };
+        let staged = download("1.10.0", &method).unwrap();
+        assert!(staged.payload.join("kitab.exe").is_file());
+        STAGED.lock().unwrap().take();
+        let _ = std::fs::remove_dir_all(std::env::temp_dir().join("kitab-update"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn installed_and_portable_copies_update_themselves() {
         let dir = std::env::temp_dir().join(format!("kitab-portable-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let exe = dir.join("kitab.exe");
+        // Neither the setup's uninstaller nor the `portable` file: unknown.
         assert_eq!(method_for(&exe), None);
+        std::fs::write(dir.join("portable"), b"").unwrap();
+        assert_eq!(
+            method_for(&exe),
+            Some(Method::WindowsPortable {
+                exe: exe.clone(),
+                dir: dir.clone()
+            })
+        );
+        std::fs::remove_file(dir.join("portable")).unwrap();
         std::fs::write(dir.join("unins000.exe"), b"").unwrap();
         assert_eq!(
             method_for(&exe),

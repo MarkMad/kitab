@@ -3,10 +3,13 @@
 //! Check for updates (Settings › About): ask Kitab's website for the latest
 //! release's number and notes (`latest.json`, published with every release),
 //! and GitHub's API too, which limits requests per address and sometimes says
-//! no. Either answer is enough; the newer one wins. Kitab only asks when the user presses Check now, or after
-//! they turn on "Check automatically" (AGENTS.md rule 12, PRIVACY.md). Nothing
-//! is downloaded or installed unless the user presses Install (`install.rs`);
-//! where Kitab can't install itself, Download opens the release page.
+//! no. Either answer is enough; the newer one wins. Kitab asks shortly after
+//! start-up and every six hours unless Settings › About › Check on start-up is
+//! off, and whenever the user presses Check now (PRIVACY.md). A newer release
+//! is downloaded and installed when Kitab quits if Install updates
+//! automatically is on (the default) or the user presses Install
+//! (`install.rs`); where Kitab can't install itself, Download opens the
+//! release page.
 //!
 //! The request goes through the system's `curl` (in Windows 10 1803 and later,
 //! macOS and Linux) rather than an HTTP and TLS stack in the app: no size cost
@@ -27,6 +30,36 @@ pub fn managed_by() -> Option<&'static str> {
 
 /// What updates a Kitab that Scoop installed (`…\scoop\apps\kitab\…`).
 pub const SCOOP_UPDATE: &str = "scoop update kitab";
+/// What updates a Kitab that Homebrew installed (`brew install --cask kitab`).
+pub const HOMEBREW_UPDATE: &str = "brew upgrade --cask kitab";
+
+/// The command that updates this Kitab when Scoop or Homebrew installed it.
+/// Kitab still looks for new versions there, but never replaces itself:
+/// the package manager would then record the old version.
+pub fn package_command() -> Option<&'static str> {
+    if scoop() {
+        Some(SCOOP_UPDATE)
+    } else if homebrew() {
+        Some(HOMEBREW_UPDATE)
+    } else {
+        None
+    }
+}
+
+/// Whether Homebrew's cask installed this Kitab: the cask keeps its record
+/// in the Caskroom and puts Kitab.app in /Applications (or ~/Applications).
+pub fn homebrew() -> bool {
+    static BREW: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *BREW.get_or_init(|| {
+        cfg!(target_os = "macos")
+            && ["/opt/homebrew/Caskroom/kitab", "/usr/local/Caskroom/kitab"]
+                .iter()
+                .any(|p| std::path::Path::new(p).is_dir())
+            && std::env::current_exe()
+                .ok()
+                .is_some_and(|exe| exe.to_string_lossy().contains("/Applications/Kitab.app/"))
+    })
+}
 
 /// Whether Scoop installed this Kitab. Kitab still looks for new versions,
 /// and the update dialog offers `scoop update kitab` instead of the download
@@ -145,8 +178,14 @@ pub fn compare_versions(a: &str, b: &str) -> Ordering {
     }
 }
 
-/// Whether `release` is newer than the running `current` version.
+/// Whether `release` is newer than the running `current` version. Debug
+/// builds can pretend to be another version with KITAB_PRETEND_VERSION=1.0.0,
+/// to try an update locally.
 pub fn is_newer(release: &Release, current: &str) -> bool {
+    #[cfg(debug_assertions)]
+    let pretend = std::env::var("KITAB_PRETEND_VERSION").ok();
+    #[cfg(debug_assertions)]
+    let current = pretend.as_deref().unwrap_or(current);
     !release.version.is_empty() && compare_versions(&release.version, current) == Ordering::Greater
 }
 

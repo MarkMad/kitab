@@ -779,6 +779,12 @@ pub struct Settings {
     /// hours (Settings › About › Check on start-up). On by default, the
     /// owner's call (AGENTS.md rule 12); the switch turns it off.
     pub update_check: bool,
+    /// Download a newer release in the background and install it when Kitab
+    /// quits (Settings › About › Install updates automatically). On by
+    /// default. Only where Kitab installs updates itself (`install::supported`):
+    /// the Windows installer and portable zip, macOS and the AppImage; the
+    /// Microsoft Store and Flatpak bring their own.
+    pub auto_update: bool,
     /// A release the user put off with Later; its pill stays hidden.
     pub skipped_update: String,
     /// The scroll bar along the right of the pages (Settings › Reading).
@@ -953,6 +959,7 @@ impl Default for Settings {
             context_menu: None,
             status_items: StatusItems::default(),
             update_check: true,
+            auto_update: true,
             skipped_update: String::new(),
             scroll_bar: true,
             scroll_bar_fade: false,
@@ -1046,6 +1053,7 @@ struct File {
     status_items: StatusItems,
     title_items: TitleItems,
     check_for_updates: bool,
+    install_updates: bool,
     skipped_update: String,
     scroll_bar: bool,
     scroll_bar_fade: bool,
@@ -1196,6 +1204,7 @@ impl From<Settings> for File {
             status_items: s.status_items,
             title_items: s.toolbar.to_items().1,
             check_for_updates: s.update_check,
+            install_updates: s.auto_update,
             skipped_update: s.skipped_update,
             scroll_bar: s.scroll_bar,
             scroll_bar_fade: s.scroll_bar_fade,
@@ -1285,6 +1294,7 @@ impl Settings {
             context_menu: f.context_menu,
             status_items: f.status_items,
             update_check: f.check_for_updates,
+            auto_update: f.install_updates,
             skipped_update: f.skipped_update.chars().take(32).collect(),
             scroll_bar: f.scroll_bar,
             scroll_bar_fade: f.scroll_bar_fade,
@@ -1441,6 +1451,7 @@ mod tests {
                 ..StatusItems::default()
             },
             update_check: false,
+            auto_update: false,
             skipped_update: "0.2.0".into(),
             scroll_bar: false,
             scroll_bar_fade: true,

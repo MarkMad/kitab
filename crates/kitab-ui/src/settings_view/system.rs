@@ -956,11 +956,11 @@ pub(super) fn about(ws: &WeakEntity<Workspace>, info: &SystemInfo, st: &Style) -
                 act(ws, |ws, cx| ws.install_update(cx)),
             ),
         ),
-        UpdateState::Available(r) if kitab_os::update::scoop() => (
+        UpdateState::Available(r) if kitab_os::update::package_command().is_some() => (
             format!(
                 "Kitab {} is available. You have {version}. Quit Kitab, then run {} in a terminal.",
                 r.version,
-                kitab_os::update::SCOOP_UPDATE
+                kitab_os::update::package_command().unwrap_or_default()
             ),
             button(
                 "update-scoop",
@@ -1098,7 +1098,23 @@ pub(super) fn about(ws: &WeakEntity<Workspace>, info: &SystemInfo, st: &Style) -
                     ),
                     st,
                 ),
-            ]),
+            ]
+            .into_iter()
+            .chain(kitab_os::install::supported().map(|method| {
+                icon_row(
+                    Some("shield"),
+                    "Install updates automatically",
+                    auto_update_hint(&method),
+                    switch(
+                        "update-install-auto",
+                        st.auto_update,
+                        st,
+                        change(ws, |s: &mut Style| s.auto_update = !s.auto_update),
+                    ),
+                    st,
+                )
+            }))
+            .collect()),
             st,
         )))
         .child(group(
@@ -1116,4 +1132,20 @@ pub(super) fn about(ws: &WeakEntity<Workspace>, info: &SystemInfo, st: &Style) -
             st,
         ))
         .into_any_element()
+}
+
+/// What Install updates automatically does here, for its row.
+fn auto_update_hint(method: &kitab_os::install::Method) -> &'static str {
+    use kitab_os::install::Method;
+    match method {
+        Method::WindowsSetup { .. } => {
+            "When a check finds a new version, Kitab downloads it, checks it and installs it when you quit. Windows asks for administrator permission then."
+        }
+        Method::WindowsPortable { .. } => {
+            "When a check finds a new version, Kitab downloads it, checks it and puts it in this folder when you quit. Your data folder stays as it is."
+        }
+        Method::MacBundle { .. } | Method::AppImage { .. } => {
+            "When a check finds a new version, Kitab downloads it, checks it and installs it when you quit."
+        }
+    }
 }
