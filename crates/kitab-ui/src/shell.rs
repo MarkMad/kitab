@@ -42,6 +42,7 @@ mod palette_ui;
 mod password_ui;
 mod print_ui;
 mod recovery_ui;
+mod save_diagram;
 mod save_page;
 mod shelves_ui;
 mod side_search;
@@ -888,6 +889,13 @@ impl Workspace {
                     ReaderEvent::OpenPath(path) => this.open_tab(path.clone(), window, cx),
                     ReaderEvent::Presenting(on) => this.set_presenting(*on, window, cx),
                     ReaderEvent::Print => this.open_print(window, cx),
+                    ReaderEvent::SaveDiagram { src, title } => this.open_save_diagram(
+                        reader.clone(),
+                        src.clone(),
+                        title.clone(),
+                        window,
+                        cx,
+                    ),
                     ReaderEvent::Message(text) => this.toast(text.clone(), true, None, cx),
                     ReaderEvent::Note(text) => this.toast(text.clone(), false, None, cx),
                     ReaderEvent::Password => this.open_password(window, cx),
@@ -5126,6 +5134,8 @@ impl Workspace {
             self.close_arrange(window, cx);
         } else if self.tools.save.is_some() {
             self.close_save_page(window, cx);
+        } else if self.tools.diagram.is_some() {
+            self.close_save_diagram(window, cx);
         } else if self.menu.is_some() {
             self.close_menu(window, cx);
         } else if self.card.is_open() {
@@ -5454,6 +5464,8 @@ impl Workspace {
             self.editor_menu(reader, at, window, cx);
             return;
         }
+        // A right-click on a diagram or an image: its items come first.
+        let target = reader.update(cx, |r, _| r.take_menu_target());
         let r = reader.read(cx);
         let path = r.path.clone();
         let (page, has_doc) = (r.current_page(), r.status == crate::reader::Status::Open);
@@ -5539,7 +5551,12 @@ impl Workspace {
         let mut items = if selecting {
             Vec::new()
         } else {
-            vec![tool_row, MenuItem::Separator]
+            // The toolbar row stays at the top (DESIGN.md § Menus).
+            let mut first = vec![tool_row, MenuItem::Separator];
+            if let Some(t) = target {
+                first.extend(self.media_items(&reader, t, cx));
+            }
+            first
         };
         if !md && !selecting {
             items.extend([
@@ -6982,6 +6999,7 @@ impl Workspace {
         out.extend(self.extract_view(st, window, cx));
         out.extend(self.combine_view(st, window, cx));
         out.extend(self.save_page_view(st, window, cx));
+        out.extend(self.save_diagram_view(st, window, cx));
         out.extend(self.palette_view(st, cx));
         out.extend(self.print_view(st, cx));
         out.extend(self.password_view(st, cx));
@@ -7159,6 +7177,107 @@ impl Workspace {
         out.extend(self.update_dialog(st, cx));
         out.extend(toast);
         out
+    }
+}
+
+impl Workspace {
+    /// The page menu's first items for what was right-clicked: a Mermaid
+    /// diagram (open, expand, copy, save, its source) or an image file.
+    fn media_items(
+        &mut self,
+        reader: &Entity<Reader>,
+        target: crate::reader::MenuTarget,
+        cx: &mut Context<Self>,
+    ) -> Vec<MenuItem> {
+        use crate::reader::MenuTarget;
+        let ws = cx.weak_entity();
+        match target {
+            MenuTarget::Diagram {
+                src,
+                ix,
+                key,
+                title,
+                expanded,
+            } => vec![
+                MenuItem::new("Open larger", {
+                    let (reader, src) = (reader.clone(), src.clone());
+                    move |window: &mut Window, cx: &mut App| {
+                        reader.update(cx, |r, cx| r.open_diagram_at(&src, ix, window, cx))
+                    }
+                })
+                .icon("expand"),
+                MenuItem::new(
+                    if expanded {
+                        "Back to the column"
+                    } else {
+                        "Expand to the window's width"
+                    },
+                    {
+                        let reader = reader.clone();
+                        move |_, cx: &mut App| reader.update(cx, |r, cx| r.toggle_diagram(key, cx))
+                    },
+                )
+                .icon(if expanded { "collapse" } else { "fit-width" }),
+                MenuItem::Separator,
+                MenuItem::new("Copy image", {
+                    let (reader, src) = (reader.clone(), src.clone());
+                    move |_, cx: &mut App| reader.update(cx, |r, cx| r.copy_diagram_image(&src, cx))
+                })
+                .icon("copy"),
+                MenuItem::new("Copy Mermaid source", {
+                    let src = src.clone();
+                    move |_, cx: &mut App| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(src.clone()))
+                    }
+                })
+                .icon("code"),
+                MenuItem::new("Save diagram as…", {
+                    let reader = reader.clone();
+                    move |window: &mut Window, cx: &mut App| {
+                        let _ = ws.update(cx, |ws, cx| {
+                            ws.open_save_diagram(
+                                reader.clone(),
+                                src.clone(),
+                                title.clone(),
+                                window,
+                                cx,
+                            )
+                        });
+                    }
+                })
+                .icon("download"),
+                MenuItem::Separator,
+            ],
+            MenuTarget::Image(path) => vec![
+                MenuItem::new("Copy image", {
+                    let (reader, path) = (reader.clone(), path.clone());
+                    move |_, cx: &mut App| {
+                        reader.update(cx, |r, cx| r.copy_image_file(path.clone(), cx))
+                    }
+                })
+                .icon("copy"),
+                MenuItem::new("Save image as…", {
+                    let path = path.clone();
+                    move |_: &mut Window, cx: &mut App| {
+                        let _ = ws.update(cx, |ws, cx| ws.save_image_copy(path.clone(), cx));
+                    }
+                })
+                .icon("download"),
+                MenuItem::new("Open image", {
+                    let path = path.clone();
+                    move |_, cx: &mut App| cx.open_with_system(&path)
+                })
+                .icon("external"),
+                {
+                    let text = path.display().to_string();
+                    MenuItem::new("Copy image path", move |_, cx: &mut App| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
+                    })
+                    .icon("link")
+                },
+                MenuItem::Separator,
+            ],
+        }
     }
 }
 

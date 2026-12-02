@@ -64,6 +64,9 @@ an environment switch to turn it off so it can still be benchmarked:
           the taskbar could still slide in, and the desktop showed through
           that row (GitHub #28). The window now says it's no full-screen app
           (the NonRudeHWND property) and fills the whole screen.
+  Bitmap  Windows: a copied image goes on the clipboard as a bitmap (CF_DIB)
+          as well as "PNG", so apps that paste only bitmaps (Paint, Teams,
+          Office) get it; with "PNG" alone a diagram's Copy image pasted nothing.
 
 Run `python tools/patch_gpui.py` once after cloning (and after a gpui version bump).
 
@@ -668,6 +671,7 @@ struct WindowInvalidatorInner {"""),
     zed_backports()
     hand_cursor_patch()
     taskbar_patch()
+    clipboard_bitmap_patch()
     x11_maximize_patch()
     print(f"patched gpui copy: {DEST}")
     xim_ctext_fix()
@@ -771,6 +775,65 @@ def hand_cursor_patch() -> None:
         | CursorStyle::DragLink
         | CursorStyle::OpenHand
         | CursorStyle::ClosedHand => (&HAND, IDC_HAND),"""),
+    ])
+
+
+def clipboard_bitmap_patch() -> None:
+    """Bitmap: Windows apps that paste only a bitmap (Paint, Teams, Office, the
+    clipboard history) got nothing from a copied image, which gpui put on the
+    clipboard as "PNG" alone (a diagram's Copy image did nothing there). Every
+    image but an SVG now goes on as a CF_DIB too; the PNG is written once."""
+    edit("src/platform/windows/clipboard.rs", [
+        ("""        Ole::{CF_HDROP, CF_UNICODETEXT},""",
+         """        Ole::{CF_DIB, CF_HDROP, CF_UNICODETEXT},"""),
+        ("""        ImageFormat::Png => {
+            set_data_to_clipboard(item.bytes(), *CLIPBOARD_PNG_FORMAT)?;
+            let png_bytes = convert_image_to_png_format(item.bytes(), ImageFormat::Png)?;
+            set_data_to_clipboard(&png_bytes, *CLIPBOARD_PNG_FORMAT)?;
+        }""",
+         """        ImageFormat::Png => {
+            set_data_to_clipboard(item.bytes(), *CLIPBOARD_PNG_FORMAT)?;
+        }"""),
+        ("""            set_data_to_clipboard(&png_bytes, *CLIPBOARD_PNG_FORMAT)?;
+        }
+    }
+    Ok(())
+}
+""",
+         """            set_data_to_clipboard(&png_bytes, *CLIPBOARD_PNG_FORMAT)?;
+        }
+    }
+    // Kitab patch: a bitmap too (CF_DIB), for the many apps that paste only
+    // that (Paint, Teams, Office, the clipboard history): with "PNG" alone,
+    // pasting there did nothing. An SVG has no pixels to give.
+    if item.format != ImageFormat::Svg {
+        set_data_to_clipboard(&dib_from(item.bytes(), item.format)?, CF_DIB.0 as u32)?;
+    }
+    Ok(())
+}
+
+/// Kitab patch: `bytes` as a packed DIB: a BITMAPINFOHEADER, then 32-bit
+/// BGRA rows bottom-up.
+fn dib_from(bytes: &[u8], format: ImageFormat) -> Result<Vec<u8>> {
+    let image = image::load_from_memory_with_format(bytes, format.into())?.to_rgba8();
+    let (w, h) = image.dimensions();
+    let mut out = Vec::with_capacity(40 + (w * h * 4) as usize);
+    out.extend_from_slice(&40u32.to_le_bytes()); // biSize
+    out.extend_from_slice(&(w as i32).to_le_bytes()); // biWidth
+    out.extend_from_slice(&(h as i32).to_le_bytes()); // biHeight: bottom-up
+    out.extend_from_slice(&1u16.to_le_bytes()); // biPlanes
+    out.extend_from_slice(&32u16.to_le_bytes()); // biBitCount
+    out.extend_from_slice(&0u32.to_le_bytes()); // biCompression: BI_RGB
+    out.extend_from_slice(&(w * h * 4).to_le_bytes()); // biSizeImage
+    out.extend_from_slice(&[0u8; 16]); // resolution, colours used and important
+    for row in image.rows().rev() {
+        for p in row {
+            out.extend_from_slice(&[p[2], p[1], p[0], p[3]]);
+        }
+    }
+    Ok(out)
+}
+"""),
     ])
 
 

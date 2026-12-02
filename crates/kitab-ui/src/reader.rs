@@ -60,8 +60,17 @@ pub(crate) struct ColDrag {
     from_x: f32,
     from: Vec<f32>,
 }
+mod diagram_view;
 mod mermaid;
+pub(crate) use diagram_view::MenuTarget;
 pub(crate) use mermaid::draw as draw_mermaid;
+pub(crate) use mermaid::{Colours, export_theme, png as diagram_png, svg_text as diagram_svg};
+
+/// The scale a saved PNG of a `w` × `h` diagram is drawn at when `want` is
+/// asked for: less for a huge diagram, so the picture stays a size apps open.
+pub(crate) fn diagram_save_scale(w: f32, h: f32, want: f32) -> f32 {
+    mermaid::capped_scale(w, h, want, mermaid::MAX_SAVE_SIDE, mermaid::MAX_SAVE_AREA)
+}
 mod pages;
 mod park;
 mod place_sig;
@@ -175,6 +184,11 @@ pub enum ReaderEvent {
     /// Out of sight, it let go of rendered pages: the workspace frees
     /// their GPU memory (`Reader::take_released`).
     Released,
+    /// A Mermaid diagram's Save button: the workspace's Save diagram dialog.
+    SaveDiagram {
+        src: String,
+        title: String,
+    },
     /// The status bar's signature badge: show the Signatures pane.
     ShowSignatures,
     /// Sign…: the page and box (page points from the top-left) the user
@@ -342,6 +356,13 @@ pub struct Reader {
     md_sel: md_select::MdSelect,
     /// A code block's sideways scroll bar being dragged.
     md_hdrag: Option<HDrag>,
+    /// A Mermaid diagram open larger, over the reader (`diagram_view.rs`).
+    diagram_box: Option<diagram_view::DiagBox>,
+    diagram_serial: u64,
+    /// A diagram being moved with the pointer.
+    diagram_drag: Option<diagram_view::Drag>,
+    /// What a right-click landed on (a diagram, an image), for its menu.
+    menu_target: Option<diagram_view::MenuTarget>,
     /// A Markdown table's column edge being dragged.
     md_coldrag: Option<ColDrag>,
     /// The line between the editor and the preview being dragged.
@@ -614,6 +635,10 @@ impl Reader {
             select: select::SelectState::default(),
             md_sel: md_select::MdSelect::default(),
             md_hdrag: None,
+            diagram_box: None,
+            diagram_serial: 0,
+            diagram_drag: None,
+            menu_target: None,
             md_coldrag: None,
             split_drag: None,
             split_w: Rc::new(Cell::new(0.0)),
@@ -895,6 +920,7 @@ impl Reader {
                         edit: Some(editor),
                         mtime,
                         diagrams: Default::default(),
+                        expanded: Default::default(),
                         code_scroll: Default::default(),
                         col_widths: Default::default(),
                         col_seen: Default::default(),
@@ -1063,6 +1089,7 @@ impl Reader {
                         edit: None,
                         mtime,
                         diagrams: Default::default(),
+                        expanded: Default::default(),
                         code_scroll: Default::default(),
                         col_widths: Default::default(),
                         col_seen: Default::default(),
@@ -3167,7 +3194,7 @@ impl Reader {
                 // with nothing left here it goes on to the window (which
                 // leaves Focus mode).
                 let selected = r.select.range().is_some() || r.md_sel.range().is_some();
-                if r.close_link_preview(cx) || r.close_note(cx) {
+                if r.close_diagram_box(cx) || r.close_link_preview(cx) || r.close_note(cx) {
                 } else if r.markup.open {
                     r.toggle_markup(cx)
                 } else if selected {
@@ -3240,6 +3267,8 @@ impl Reader {
                 cx.listener(|r, e: &MouseDownEvent, _, cx| {
                     if r.status == Status::Open {
                         cx.emit(ReaderEvent::ContextMenu(e.position));
+                    } else {
+                        r.menu_target = None;
                     }
                 }),
             )
@@ -3269,6 +3298,13 @@ impl Reader {
                         cx.stop_propagation();
                         return;
                     }
+                }
+                // A diagram open larger takes + − 0 1, the arrows and Esc.
+                if !e.keystroke.modifiers.modified()
+                    && r.diagram_box_key(e.keystroke.key.as_str(), cx)
+                {
+                    cx.stop_propagation();
+                    return;
                 }
                 if r.placing && e.keystroke.key == "escape" {
                     r.stop_placing(cx);
@@ -3464,11 +3500,28 @@ impl Reader {
             }))
             .on_action(cx.listener(|r, _: &ToggleHand, _, cx| r.toggle_hand(cx)))
             .on_action(cx.listener(|r, _: &ScreenUp, _, cx| r.glide_by(-r.viewport.1 * 0.9, cx)))
-            .on_action(cx.listener(|r, _: &ZoomIn, _, cx| r.step_zoom(true, None, cx)))
-            .on_action(cx.listener(|r, _: &ZoomOut, _, cx| r.step_zoom(false, None, cx)))
-            .on_action(cx.listener(|r, _: &FitPage, _, cx| r.set_zoom(ZoomMode::FitPage, cx)))
+            // With a diagram open larger, zoom is the diagram's.
+            .on_action(cx.listener(|r, _: &ZoomIn, _, cx| {
+                if !r.diagram_box_key("+", cx) {
+                    r.step_zoom(true, None, cx)
+                }
+            }))
+            .on_action(cx.listener(|r, _: &ZoomOut, _, cx| {
+                if !r.diagram_box_key("-", cx) {
+                    r.step_zoom(false, None, cx)
+                }
+            }))
+            .on_action(cx.listener(|r, _: &FitPage, _, cx| {
+                if !r.diagram_box_key("0", cx) {
+                    r.set_zoom(ZoomMode::FitPage, cx)
+                }
+            }))
             .on_action(cx.listener(|r, _: &FitWidth, _, cx| r.set_zoom(ZoomMode::FitWidth, cx)))
-            .on_action(cx.listener(|r, _: &ActualSize, _, cx| r.set_zoom(ZoomMode::ActualSize, cx)))
+            .on_action(cx.listener(|r, _: &ActualSize, _, cx| {
+                if !r.diagram_box_key("1", cx) {
+                    r.set_zoom(ZoomMode::ActualSize, cx)
+                }
+            }))
             .on_action(cx.listener(|r, _: &SinglePage, _, cx| r.set_spread(Spread::Single, cx)))
             .on_action(cx.listener(|r, _: &TwoPages, _, cx| r.set_spread(Spread::Two, cx)))
             .on_action(cx.listener(|r, _: &BookView, _, cx| r.set_spread(Spread::Book, cx)))
@@ -3524,6 +3577,10 @@ impl Reader {
                     .absolute()
                     .inset_0()
                     .on_scroll_wheel(cx.listener(|r, e: &ScrollWheelEvent, _, cx| {
+                        // A diagram open larger takes the wheel itself.
+                        if r.diagram_box.is_some() {
+                            return;
+                        }
                         r.scrolled = true;
                         // The page moves under the floating cards: they close.
                         r.disarm_peek();
@@ -3608,6 +3665,7 @@ impl Reader {
             .children(self.writer(&st, cx))
             .children(self.note_view(&st, cx))
             .children(self.link_preview_view(&st, cx))
+            .children(self.diagram_box_view(&st, window, cx))
             .children(self.back_hint_view(&st, cx))
             .into_any_element()
     }

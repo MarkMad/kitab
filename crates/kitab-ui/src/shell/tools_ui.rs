@@ -50,6 +50,7 @@ pub(super) struct ToolsState {
     pub extract: Option<ExtractDialog>,
     pub combine: Option<super::combine::CombineDialog>,
     pub save: Option<super::save_page::SavePageDialog>,
+    pub diagram: Option<super::save_diagram::SaveDiagramDialog>,
     pub dialog_focus: FocusHandle,
     /// The tab shown beside the active one.
     pub split: Option<Entity<Reader>>,
@@ -64,6 +65,7 @@ impl ToolsState {
             extract: None,
             combine: None,
             save: None,
+            diagram: None,
             dialog_focus: cx.focus_handle(),
             split: None,
         }

@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// Reading column width at 100 %.
-const COLUMN: f32 = 720.0;
+pub(super) const COLUMN: f32 = 720.0;
 /// Body text size at 100 %.
 const BODY: f32 = 16.0;
 /// Nesting drawn before deeper blocks are drawn flat.
@@ -47,6 +47,9 @@ pub(super) struct MdState {
     pub mtime: Option<std::time::SystemTime>,
     /// Drawn Mermaid diagrams (`mermaid.rs`).
     pub diagrams: super::mermaid::Diagrams,
+    /// Diagrams expanded out of the column, by their key (block << 20),
+    /// with their zoom and place (`diagram_view.rs`).
+    pub expanded: std::collections::HashMap<u64, super::diagram_view::Pan>,
     /// Each wide code block's sideways scroll, by block and position.
     pub code_scroll:
         std::rc::Rc<std::cell::RefCell<std::collections::HashMap<u64, gpui::ScrollHandle>>>,
@@ -107,6 +110,13 @@ struct Draw<'a> {
     seq: Cell<u64>,
     open: &'a HashSet<u64>,
     diagrams: &'a super::mermaid::Diagrams,
+    expanded: &'a std::collections::HashMap<u64, super::diagram_view::Pan>,
+    /// The reader's size, for an expanded diagram's frame.
+    viewport: (f32, f32),
+    /// The diagram being dragged.
+    diagram_drag: Option<super::diagram_view::Target>,
+    /// The heading a diagram block sits under (its lightbox's title).
+    heading: Option<String>,
     /// Text selection: the selected range, where units report in, and the
     /// next unit's number in this block.
     sel: Option<(super::md_select::End, super::md_select::End)>,
@@ -400,10 +410,20 @@ impl Reader {
                 .child("This file is empty.")
                 .into_any_element();
         };
-        // Diagrams in this block are asked for before it draws.
+        // Diagrams in this block are asked for before it draws; an expanded
+        // one zoomed in, sharper.
+        let mut expanded = false;
+        let mut heading = None;
         if let Block::Mermaid(src) = block {
+            heading = self.heading_before(ix);
             let src = src.clone();
             self.diagram(&src, &st, cx);
+            let key = (ix as u64) << 20;
+            if let Some(view) = self.expanded_view(key, &src, &st) {
+                expanded = true;
+                let want = view.zoom * self.scale_factor;
+                self.want_sharp(&src, &st, want, cx);
+            }
         }
         let Some(md) = self.md.as_ref() else {
             return div().into_any_element();
@@ -423,6 +443,10 @@ impl Reader {
             seq: Cell::new(0),
             open: &md.open_details,
             diagrams: &md.diagrams,
+            expanded: &md.expanded,
+            viewport: self.viewport,
+            diagram_drag: self.diagram_drag.map(|g| g.target),
+            heading,
             sel: self.md_sel.range(),
             units: self.md_sel.units.clone(),
             texts: self.md_sel.texts.clone(),
@@ -465,7 +489,8 @@ impl Reader {
         let caret = !reading && self.caret_block() == Some(ix);
         let column = div()
             .w_full()
-            .max_w(px(COLUMN * scale.max(0.5)))
+            // An expanded diagram takes the reader's width.
+            .when(!expanded, |d| d.max_w(px(COLUMN * scale.max(0.5))))
             .when(caret, |d| {
                 d.relative().child(
                     div()
@@ -572,7 +597,7 @@ fn block_el(d: &Draw, block: &Block, depth: usize, cx: &mut Context<Reader>) -> 
             .children(blocks_el(d, blocks, depth + 1, cx))
             .into_any_element(),
         Block::Code { lang, text, tokens } => code_el(d, lang, text, tokens, cx),
-        Block::Mermaid(src) => mermaid_el(d, src),
+        Block::Mermaid(src) => mermaid_el(d, src, cx),
         Block::Math(src) => match &*parsed_math(src) {
             Ok(node) => super::math_view::display(d.st, node, BODY * d.scale * 1.15),
             Err(e) => source_box(d, "Math", &format!("Can't read this TeX: {e}"), src),
@@ -913,16 +938,7 @@ fn code_el(
                                 copy_text.clone(),
                             ));
                             // A check for a moment, then back to the copy icon.
-                            if let Ok(mut c) = COPIED.lock() {
-                                *c = Some((key, std::time::Instant::now()));
-                            }
-                            cx.refresh_windows();
-                            let timer = cx.background_executor().timer(COPIED_FOR);
-                            cx.spawn(async move |cx| {
-                                timer.await;
-                                let _ = cx.update(|cx| cx.refresh_windows());
-                            })
-                            .detach();
+                            mark_copied(key, cx);
                         })
                         .child(
                             gpui::svg()
@@ -1076,39 +1092,236 @@ fn code_hbar(
 }
 
 /// A Mermaid diagram: the drawing when ready, a quiet frame meanwhile, the
-/// source and the reason when it can't be drawn.
-fn mermaid_el(d: &Draw, src: &str) -> AnyElement {
-    let k = super::mermaid::key(src, d.st, d.scale);
-    match d.diagrams.map.get(&k) {
-        Some(super::mermaid::Diagram::Ready { image, w, h }) => {
-            // Shown at its size, or shrunk to the text column keeping its shape.
-            let column = COLUMN * d.scale.max(0.5);
-            let (full_w, full_h) = (w * d.scale, h * d.scale);
-            let w = full_w.min(column);
-            let h = full_h * w / full_w.max(1.0);
-            div()
+/// source and the reason when it can't be drawn. Hovering shows its
+/// buttons; expanded, it is a frame as wide as the reader, to zoom and move
+/// in (`diagram_view.rs`).
+fn mermaid_el(d: &Draw, src: &str, cx: &mut Context<Reader>) -> AnyElement {
+    use super::diagram_view::{self as dv, Target};
+    let st = d.st;
+    let key = ((d.block as u64) << 20) | d.seq.get();
+    let expanded = d.expanded.get(&key);
+    let Some((image, w, h)) = d.diagrams.picture(src, st, d.scale, expanded.is_some()) else {
+        return match d.diagrams.map.get(&super::mermaid::key(src, st, d.scale)) {
+            Some(super::mermaid::Diagram::Failed(e)) => {
+                source_box(d, "Mermaid diagram", &format!("Can't draw this: {e}"), src)
+            }
+            _ => div()
                 .mb(d.px(16.0))
-                .w_full()
-                .flex()
-                .justify_center()
-                .child(
-                    img(gpui::ImageSource::Render(image.clone()))
-                        .w(px(w))
-                        .h(px(h)),
+                .h(d.px(120.0))
+                .rounded(px(10.0))
+                .border_1()
+                .border_color(st.c(|c| c.line))
+                .into_any_element(),
+        };
+    };
+    let reader = d.reader.clone();
+    let ix = d.block;
+    let title = d
+        .heading
+        .clone()
+        .unwrap_or_else(|| "Mermaid diagram".to_string());
+    let open = {
+        let (reader, src) = (reader.clone(), src.to_string());
+        move |_: &gpui::ClickEvent, window: &mut gpui::Window, cx: &mut App| {
+            let _ = reader.update(cx, |r, cx| r.open_diagram(&src, ix, window, cx));
+        }
+    };
+    let toggle = {
+        let reader = reader.clone();
+        move |_: &gpui::ClickEvent, _: &mut gpui::Window, cx: &mut App| {
+            let _ = reader.update(cx, |r, cx| r.toggle_expanded(key, cx));
+        }
+    };
+    let [copy, save] = dv::copy_save("md-diagram-act", src, &title, st, reader.clone());
+    let _ = cx;
+    // A right-click on it: the page's menu starts with its items.
+    let on_menu = {
+        let (reader, target) = (
+            reader.clone(),
+            dv::MenuTarget::Diagram {
+                src: src.to_string(),
+                ix,
+                key,
+                title: title.clone(),
+                expanded: expanded.is_some(),
+            },
+        );
+        move |_: &gpui::MouseDownEvent, _: &mut gpui::Window, cx: &mut App| {
+            let _ = reader.update(cx, |r, _| r.set_menu_target(target.clone()));
+        }
+    };
+
+    let Some(pan) = expanded else {
+        // In the column: at its own size, or shrunk to it keeping its shape.
+        let column = COLUMN * d.scale.max(0.5);
+        let (full_w, full_h) = (w * d.scale, h * d.scale);
+        let shown_w = full_w.min(column);
+        let shown_h = full_h * shown_w / full_w.max(1.0);
+        let pill = div()
+            .absolute()
+            .top(px(8.0))
+            .right(px(8.0))
+            .flex()
+            .gap(px(2.0))
+            .p(px(3.0))
+            .rounded(px(10.0))
+            .items_center()
+            .bg(st.c(|c| c.raised))
+            .shadow(st.float())
+            .invisible()
+            .group_hover("md-diagram", |s| s.visible())
+            // − % +: zooming expands it to the window's width first.
+            .child(dv::zoom_group(
+                "md-diagram-pill-zoom",
+                shown_w / w.max(1.0),
+                Target::Inline(key),
+                st,
+                reader.clone(),
+            ))
+            .child(dv::divider(st))
+            .child(
+                dv::tool(
+                    d.id("md-diagram-expand"),
+                    "fit-width",
+                    "Expand to the window's width",
+                    st,
                 )
-                .into_any_element()
-        }
-        Some(super::mermaid::Diagram::Failed(e)) => {
-            source_box(d, "Mermaid diagram", &format!("Can't draw this: {e}"), src)
-        }
-        _ => div()
+                .on_click(toggle),
+            )
+            .child(
+                dv::tool(
+                    d.id("md-diagram-open"),
+                    "expand",
+                    "Open larger  (double-click)",
+                    st,
+                )
+                .on_click(open),
+            )
+            .child(copy)
+            .child(save);
+        let src_open = src.to_string();
+        return div()
+            .id(d.id("md-diagram"))
+            .group("md-diagram")
+            .relative()
             .mb(d.px(16.0))
-            .h(d.px(120.0))
+            .w_full()
+            .flex()
+            .justify_center()
             .rounded(px(10.0))
             .border_1()
-            .border_color(d.st.c(|c| c.line))
-            .into_any_element(),
-    }
+            .border_color(gpui::transparent_black())
+            .hover(|s| s.border_color(st.c(|c| c.line)))
+            .on_mouse_down(gpui::MouseButton::Right, on_menu)
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                move |e: &gpui::MouseDownEvent, window, cx| {
+                    if e.click_count >= 2 {
+                        cx.stop_propagation();
+                        let _ =
+                            reader.update(cx, |r, cx| r.open_diagram(&src_open, ix, window, cx));
+                    }
+                },
+            )
+            .child(
+                img(gpui::ImageSource::Render(image))
+                    .w(px(shown_w))
+                    .h(px(shown_h)),
+            )
+            .child(pill)
+            .into_any_element();
+    };
+
+    // Expanded: a frame with a header, the diagram to zoom and move in it.
+    let target = Target::Inline(key);
+    let (sw, sh) = dv::frame_size(d.viewport, w, h, d.scale);
+    let view = pan.shown(w, h, d.scale.max(0.5), (sw, sh));
+    let head = div()
+        .h(px(dv::FRAME_HEAD))
+        .flex()
+        .items_center()
+        .gap(px(6.0))
+        .pl(px(14.0))
+        .pr(px(6.0))
+        .bg(st.c(|c| c.panel))
+        .border_b_1()
+        .border_color(st.c(|c| c.line))
+        .child(
+            div()
+                .text_size(px(12.0))
+                .text_color(st.c(|c| c.faint))
+                .child("mermaid"),
+        )
+        .child(div().flex_1())
+        .child(dv::zoom_group(
+            "md-diagram-zoom",
+            view.zoom,
+            target,
+            st,
+            reader.clone(),
+        ))
+        .child(
+            dv::tool(d.id("md-diagram-fit"), "focus", "Fit", st).on_click({
+                let reader = reader.clone();
+                move |_, _, cx| {
+                    let _ = reader.update(cx, |r, cx| r.diagram_fit(target, cx));
+                }
+            }),
+        )
+        .child(
+            dv::tool(
+                d.id("md-diagram-open"),
+                "expand",
+                "Open larger  (double-click)",
+                st,
+            )
+            .on_click(open),
+        )
+        .child(copy)
+        .child(save)
+        .child(dv::divider(st))
+        .child(
+            dv::tool(
+                d.id("md-diagram-collapse"),
+                "collapse",
+                "Back to the column",
+                st,
+            )
+            .on_click(toggle),
+        );
+    let stage = dv::stage(
+        d.id("md-diagram-stage"),
+        (image, w, h),
+        view,
+        pan.stage.clone(),
+        target,
+        d.diagram_drag == Some(target),
+        reader,
+    );
+    // Its own id: the header's buttons (zoom, Copy, Save) are named inside
+    // it, so two expanded diagrams' buttons are never taken for each other.
+    div()
+        .id(d.id("md-diagram-frame"))
+        .on_mouse_down(gpui::MouseButton::Right, on_menu)
+        .mb(d.px(16.0))
+        .rounded(px(10.0))
+        .overflow_hidden()
+        .border_1()
+        .border_color(st.c(|c| c.line))
+        .bg(st.c(|c| c.bg))
+        .child(head)
+        .child(
+            div().relative().h(px(sh)).child(stage).child(
+                div()
+                    .absolute()
+                    .left(px(12.0))
+                    .bottom(px(10.0))
+                    .text_size(px(11.5))
+                    .text_color(st.c(|c| c.faint))
+                    .child("Drag to move"),
+            ),
+        )
+        .into_any_element()
 }
 
 fn source_box(d: &Draw, title: &'static str, note: &str, src: &str) -> AnyElement {
@@ -1668,7 +1881,13 @@ fn image_el(d: &Draw, src: &str, alt: &str, size: (Option<f32>, Option<f32>)) ->
     }
     if is_file(&path) {
         let (w, h) = size;
+        let (reader, at) = (d.reader.clone(), path.clone());
         img(path)
+            // A right-click on it: the page's menu starts with its items.
+            .on_mouse_down(gpui::MouseButton::Right, move |_, _, cx: &mut App| {
+                let target = super::diagram_view::MenuTarget::Image(at.clone());
+                let _ = reader.update(cx, |r, _| r.set_menu_target(target));
+            })
             .max_w_full()
             .when_some(w, |el, w| el.w(d.px(w)))
             .when_some(h, |el, h| el.h(d.px(h)))
@@ -1997,19 +2216,33 @@ fn starts_right_to_left(text: &str) -> bool {
     false
 }
 
+/// Show "Copied" (a check) on the Copy button of `key` for a moment.
+pub(super) fn mark_copied(key: u64, cx: &mut App) {
+    if let Ok(mut c) = COPIED.lock() {
+        *c = Some((key, std::time::Instant::now()));
+    }
+    cx.refresh_windows();
+    let timer = cx.background_executor().timer(COPIED_FOR);
+    cx.spawn(async move |cx| {
+        timer.await;
+        let _ = cx.update(|cx| cx.refresh_windows());
+    })
+    .detach();
+}
+
 /// How long a code block's Copy says "Copied".
 const COPIED_FOR: std::time::Duration = std::time::Duration::from_millis(1500);
 /// The code block copied last (by its text's hash) and when.
 static COPIED: std::sync::Mutex<Option<(u64, std::time::Instant)>> = std::sync::Mutex::new(None);
 
-fn copy_key(text: &str) -> u64 {
+pub(super) fn copy_key(text: &str) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     text.hash(&mut h);
     h.finish()
 }
 
-fn copied_recently(key: u64) -> bool {
+pub(super) fn copied_recently(key: u64) -> bool {
     COPIED
         .lock()
         .ok()
