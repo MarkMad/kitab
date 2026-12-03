@@ -57,7 +57,11 @@ impl Reader {
                 0,
                 "sidebar",
                 "Sidebar  Ctrl+B",
-                false,
+                // Lit while the sidebar is open, like Fit page or Hand.
+                {
+                    let st = crate::style::Style::get(cx);
+                    st.sidebar_open && st.shows_sidebar()
+                },
                 act(Box::new(ToggleSidebar)),
             )],
             Tool::History => vec![
