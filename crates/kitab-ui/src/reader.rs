@@ -796,6 +796,44 @@ impl Reader {
         best.0
     }
 
+    /// Where the contents list should say you are. A page for paged
+    /// documents ([`Self::current_page`]). In Markdown, the top block in
+    /// view: a heading clicked in the contents lands at the top, and the
+    /// block filling most of the view is usually a long paragraph or a
+    /// picture a few headings further on, so the list lit a later title.
+    /// Scrolled to the end, the last block in view (a heading near the end
+    /// can't reach the top).
+    pub fn contents_position(&self) -> usize {
+        if !self.is_markdown() {
+            return self.current_page();
+        }
+        let last = self.page_count().saturating_sub(1);
+        let top = self.list.logical_scroll_top().item_ix.min(last);
+        let view = self.list.viewport_bounds();
+        if view.size.height <= px(0.0) {
+            return top;
+        }
+        let (lo, hi) = (view.top() + px(self.top_inset), view.bottom());
+        let max = self.list.max_offset_for_scrollbar().height;
+        let at = -self.list.scroll_px_offset_for_scrollbar().y;
+        let at_end = max > px(1.0) && at >= max - px(1.0);
+        let mut found = top;
+        for ix in top..=last {
+            let Some(b) = self.list.bounds_for_item(ix) else {
+                break;
+            };
+            if b.top() >= hi {
+                break;
+            }
+            // A block all but scrolled away above doesn't count.
+            if !at_end && b.bottom() > lo + px(8.0) {
+                return ix;
+            }
+            found = ix;
+        }
+        found
+    }
+
     /// The zoom shown in the header, as a percentage of actual size, for the current page.
     pub fn zoom_percent(&self) -> u32 {
         let ppt = self.px_per_pt(self.current_page());

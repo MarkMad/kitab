@@ -2117,7 +2117,7 @@ impl Workspace {
         let key = TocKey {
             reader: reader.entity_id(),
             outline: outline_hash(r.outline()),
-            active: toc_active(&self.toc_pages, r.current_page() as u32),
+            active: toc_active(&self.toc_pages, r.contents_position() as u32),
             markdown: r.is_markdown(),
             folds: self.toc_folds,
             serial: self.sidebar_serial,
@@ -2178,7 +2178,7 @@ impl Workspace {
             } else {
                 side_search::filter_outline(r.outline(), &query, 0, &mut Vec::new(), &mut rows);
             }
-            (r.current_page() as u32, r.is_markdown())
+            (r.contents_position() as u32, r.is_markdown())
         };
         let labels = reader.read(cx).labels(st).map(<[String]>::to_vec);
         self.toc_pages = rows.iter().map(|row| row.item.page).collect();
