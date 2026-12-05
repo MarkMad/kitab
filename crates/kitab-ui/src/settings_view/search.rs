@@ -200,7 +200,7 @@ const INDEX: &[(Section, &str, &str)] = &[
     (
         Section::Reading,
         "Focus mode",
-        "minimal distraction free hide tabs sidebar dock navigator",
+        "minimal distraction free hide tabs sidebar dock navigator full screen fullscreen taskbar whole screen",
     ),
     (
         Section::Home,

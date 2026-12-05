@@ -417,6 +417,8 @@ pub struct MinimalHides {
     pub sidebar: bool,
     pub dock: bool,
     pub page_navigator: bool,
+    /// The window goes full screen, over the taskbar (GitHub #46).
+    pub full_screen: bool,
 }
 
 impl Default for MinimalHides {
@@ -426,6 +428,7 @@ impl Default for MinimalHides {
             sidebar: true,
             dock: true,
             page_navigator: true,
+            full_screen: true,
         }
     }
 }
@@ -1422,6 +1425,7 @@ mod tests {
                 sidebar: false,
                 dock: true,
                 page_navigator: false,
+                full_screen: false,
             },
             sidebar: false,
             flat: true,

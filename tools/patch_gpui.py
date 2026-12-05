@@ -845,7 +845,9 @@ def taskbar_patch() -> None:
     and keep the taskbar from sliding in. Nothing is drawn in that row (the
     window has no redirection surface), so the desktop showed through. The
     window says it's no full-screen app instead, with the NonRudeHWND property
-    set before it's first shown, and fills the screen."""
+    set before it's first shown, and fills the screen. Full screen (Focus
+    mode, presenting) takes NonRudeHWND off again, so the taskbar goes under
+    the window there (GitHub #46)."""
     edit("src/platform/windows/events.rs", [
         ("""const AUTO_HIDE_TASKBAR_THICKNESS_PX: i32 = 1;
 """,
@@ -870,6 +872,23 @@ const KITAB_TASKBAR_ROW: bool = false;
             SetPropW(hwnd, w!("NonRudeHWND"), Some(HANDLE(1 as _))).log_err();
         }
 """),
+        ("""                };
+                drop(lock);
+                unsafe { set_window_long(this.hwnd, GWL_STYLE, style.0 as isize) };""",
+         """                };
+                // Kitab patch: full screen, the window is a full-screen app to
+                // the taskbar, which goes under it (GitHub #46); otherwise it
+                // isn't one (NonRudeHWND, set when the window is made).
+                let entering = lock.fullscreen.is_some();
+                drop(lock);
+                unsafe {
+                    if entering {
+                        let _ = RemovePropW(this.hwnd, w!("NonRudeHWND"));
+                    } else {
+                        SetPropW(this.hwnd, w!("NonRudeHWND"), Some(HANDLE(1 as _))).log_err();
+                    }
+                }
+                unsafe { set_window_long(this.hwnd, GWL_STYLE, style.0 as isize) };"""),
     ])
 
 

@@ -37,6 +37,10 @@ actions!(
         MoveToTrash,
         // The same from the command palette and File menu, asked in a dialog.
         MoveToTrashAsk,
+        // The open file's path to the clipboard, and its folder in the file
+        // manager, as the tab's menu does (GitHub #43).
+        CopyFilePath,
+        ShowInFolder,
         // Navigate
         NextPage,
         PrevPage,
@@ -96,6 +100,8 @@ actions!(
         FitPage,
         FitWidth,
         ActualSize,
+        // Type the zoom, or pick one (GitHub #47).
+        CustomZoom,
         RotateLeft,
         RotateRight,
         // Read
@@ -183,6 +189,9 @@ pub fn bind_default_keys(cx: &mut App) {
         key("ctrl-i", ToggleFileInfo, w),
         key("f12", ToggleSidebar, w),
         key("ctrl-shift-t", ReopenClosedTab, w),
+        // As in VS Code.
+        key("shift-alt-c", CopyFilePath, w),
+        key("shift-alt-r", ShowInFolder, w),
         key("ctrl-f4", CloseTab, w),
         key("ctrl-pagedown", NextTab, w),
         key("ctrl-pageup", PrevTab, w),
@@ -267,6 +276,8 @@ pub fn bind_default_keys(cx: &mut App) {
         key("ctrl-0", FitPage, r),
         key("ctrl-1", ActualSize, r),
         key("ctrl-2", FitWidth, r),
+        // SumatraPDF's is Ctrl+Y, which is Redo here (keymap.json can swap them).
+        key("ctrl-shift-y", CustomZoom, r),
         key("ctrl-6", SinglePage, r),
         key("ctrl-7", TwoPages, r),
         key("ctrl-8", BookView, r),

@@ -66,6 +66,29 @@ pub const COMMANDS: &[Command] = &[
     ),
     cmd!(
         "File",
+        "Copy file path",
+        "copy path location clipboard full name",
+        true,
+        CopyFilePath
+    ),
+    #[cfg(target_os = "macos")]
+    cmd!(
+        "File",
+        "Show in Finder",
+        "reveal folder open containing location finder",
+        true,
+        ShowInFolder
+    ),
+    #[cfg(not(target_os = "macos"))]
+    cmd!(
+        "File",
+        "Show in folder",
+        "reveal folder open containing location explorer file manager",
+        true,
+        ShowInFolder
+    ),
+    cmd!(
+        "File",
         "Reopen closed tab",
         "undo close restore",
         false,
@@ -176,6 +199,13 @@ pub const COMMANDS: &[Command] = &[
     cmd!("View", "Zoom in", "bigger larger magnify", true, ZoomIn),
     cmd!("View", "Zoom out", "smaller", true, ZoomOut),
     cmd!("View", "Fit page", "whole", true, FitPage),
+    cmd!(
+        "View",
+        "Custom zoom…",
+        "zoom percent percentage magnify scale type set level",
+        true,
+        CustomZoom
+    ),
     cmd!("View", "Single page", "one page layout", true, SinglePage),
     cmd!(
         "View",

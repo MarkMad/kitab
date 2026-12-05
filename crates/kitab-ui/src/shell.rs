@@ -52,6 +52,7 @@ mod system;
 pub(crate) mod title_actions;
 mod tools_ui;
 mod trash_file;
+mod zoom_ui;
 pub use system::VERSION;
 use tools_ui::ToolsState;
 
@@ -209,6 +210,9 @@ pub struct Workspace {
     keymap_mtime: Option<std::time::SystemTime>,
     /// The window was full screen before presenting (it stays so after).
     was_fullscreen: bool,
+    /// Focus mode put the window full screen, so leaving it goes back
+    /// (GitHub #46). A window that was full screen already stays so.
+    focus_fullscreen: bool,
     /// The next book opens presenting, from a book that was (`next_book.rs`).
     present_carried: bool,
     /// The sidebar's width this frame: its full width, or less in a narrow
@@ -258,6 +262,9 @@ pub struct Workspace {
     /// The password sheet, when open.
     password: Option<password_ui::PasswordSheet>,
     password_serial: u64,
+    /// The custom zoom dialog (Ctrl+Shift+Y), when open.
+    zoom_sheet: Option<zoom_ui::ZoomSheet>,
+    zoom_serial: u64,
     /// Sign…: the key sheet, the placement, the confirm.
     sign: sign_ui::SignState,
     /// Page tools…, when open.
@@ -373,6 +380,7 @@ impl Workspace {
             palette: None,
             keymap_mtime: None,
             was_fullscreen: false,
+            focus_fullscreen: false,
             present_carried: false,
             sidebar_w: crate::layout::SIDEBAR_W,
             born: std::time::Instant::now(),
@@ -396,6 +404,8 @@ impl Workspace {
             place_serial: 0,
             password: None,
             password_serial: 0,
+            zoom_sheet: None,
+            zoom_serial: 0,
             sign: Default::default(),
             page_tools: None,
             arrange: None,
@@ -3153,7 +3163,7 @@ impl Workspace {
             .child(
                 icon_button("focus-exit", "focus", false, st)
                     .tip("Exit focus mode  F11")
-                    .on_click(cx.listener(|ws, _, _, cx| ws.toggle_minimal(cx))),
+                    .on_click(cx.listener(|ws, _, window, cx| ws.toggle_minimal(window, cx))),
             )
             .into_any_element()
     }
@@ -3218,7 +3228,9 @@ impl Workspace {
                                     .text_color(st.c(|c| c.muted))
                                     .hover(|d| d.bg(st.hover_bg()).text_color(st.c(|c| c.text)))
                                     .tip("Show everything again  F11")
-                                    .on_click(cx.listener(|ws, _, _, cx| ws.toggle_minimal(cx)))
+                                    .on_click(cx.listener(|ws, _, window, cx| {
+                                        ws.toggle_minimal(window, cx)
+                                    }))
                                     .child(
                                         svg()
                                             .path(icon("focus"))
@@ -4315,9 +4327,9 @@ impl Workspace {
             .on_action(cx.listener(|ws, _: &menu_bar::Quit, window, cx| ws.quit(window, cx)))
             // Esc that nothing on the page wanted: out of Focus mode.
             .on_action(
-                cx.listener(|ws, _: &crate::actions::ClearSelection, _, cx| {
+                cx.listener(|ws, _: &crate::actions::ClearSelection, window, cx| {
                     if Style::get(cx).minimal {
-                        ws.toggle_minimal(cx);
+                        ws.toggle_minimal(window, cx);
                     }
                 }),
             )
@@ -4341,6 +4353,17 @@ impl Workspace {
             .on_action(cx.listener(|ws, _: &ImagesToPdf, window, cx| ws.images_to_pdf(window, cx)))
             .on_action(cx.listener(|ws, _: &MoveToTrash, window, cx| ws.trash_key(window, cx)))
             .on_action(cx.listener(|ws, _: &MoveToTrashAsk, window, cx| ws.trash_asked(window, cx)))
+            .on_action(cx.listener(|ws, _: &CopyFilePath, _, cx| {
+                if let Some(path) = ws.active_reader().map(|r| r.read(cx).path.clone()) {
+                    copy_path(&path, cx);
+                    ws.toast("Copied the file's path", false, None, cx);
+                }
+            }))
+            .on_action(cx.listener(|ws, _: &ShowInFolder, _, cx| {
+                if let Some(r) = ws.active_reader() {
+                    reveal_in_folder(r.read(cx).path.clone(), cx);
+                }
+            }))
             .on_action(cx.listener(|ws, _: &CloseTab, window, cx| {
                 if let Some(i) = ws.active {
                     ws.close_tab(i, window, cx)
@@ -4446,6 +4469,7 @@ impl Workspace {
             // too, not only Presenting: the menus call them directly.
             .on_action(cx.listener(|ws, _: &Print, window, cx| ws.open_print(window, cx)))
             .on_action(cx.listener(|ws, _: &PdfPassword, window, cx| ws.open_password(window, cx)))
+            .on_action(cx.listener(|ws, _: &CustomZoom, window, cx| ws.open_zoom(window, cx)))
             .on_action(cx.listener(|ws, _: &SignPdf, window, cx| ws.open_sign(window, cx)))
             .on_action(cx.listener(|ws, _: &PageTools, window, cx| ws.open_page_tools(window, cx)))
             .on_action(cx.listener(|ws, _: &Present, window, cx| ws.toggle_present(window, cx)))
@@ -4462,7 +4486,9 @@ impl Workspace {
             .on_action(
                 cx.listener(|_, _: &ReportIssue, _, cx| cx.open_url(kitab_os::update::NEW_ISSUE)),
             )
-            .on_action(cx.listener(|ws, _: &ToggleMinimal, _, cx| ws.toggle_minimal(cx)))
+            .on_action(
+                cx.listener(|ws, _: &ToggleMinimal, window, cx| ws.toggle_minimal(window, cx)),
+            )
             .on_drop(cx.listener(|ws, paths: &ExternalPaths, window, cx| {
                 for p in paths.paths() {
                     ws.open_tab(p.clone(), window, cx);
@@ -4763,10 +4789,21 @@ impl Workspace {
         cx.notify();
     }
 
-    pub(crate) fn toggle_minimal(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_minimal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let style = cx.global_mut::<Style>();
         style.minimal = !style.minimal;
         let entering = style.minimal;
+        let fill = style.minimal_hides.full_screen;
+        // Settings › Reading › Focus mode › Fill the whole screen: over the
+        // taskbar too, as F11 does in a browser (GitHub #46).
+        if entering {
+            if fill && !window.is_fullscreen() {
+                window.toggle_fullscreen();
+                self.focus_fullscreen = true;
+            }
+        } else if std::mem::take(&mut self.focus_fullscreen) && window.is_fullscreen() {
+            window.toggle_fullscreen();
+        }
         self.peek = false;
         self.focus_sidebar = false;
         if entering {
@@ -5356,7 +5393,7 @@ impl Workspace {
             MenuItem::Separator,
             MenuItem::new(
                 "Focus mode",
-                self.on_ws(cx, |ws, _, cx| ws.toggle_minimal(cx)),
+                self.on_ws(cx, |ws, window, cx| ws.toggle_minimal(window, cx)),
             )
             .icon("focus")
             .key("F11")
@@ -5563,6 +5600,12 @@ impl Workspace {
                 zoom("Fit width", "Ctrl+2", ZoomMode::FitWidth),
                 zoom("Fit page", "Ctrl+0", ZoomMode::FitPage),
                 zoom("Actual size", "Ctrl+1", ZoomMode::ActualSize),
+                MenuItem::new(
+                    "Custom zoom…",
+                    self.on_ws(cx, |ws, window, cx| ws.open_zoom(window, cx)),
+                )
+                .key("Ctrl+Shift+Y")
+                .checked(matches!(mode, ZoomMode::Custom(_))),
                 MenuItem::Separator,
             ]);
             if reader.read(cx).can_spread() {
@@ -7003,6 +7046,7 @@ impl Workspace {
         out.extend(self.palette_view(st, cx));
         out.extend(self.print_view(st, cx));
         out.extend(self.password_view(st, cx));
+        out.extend(self.zoom_view(st, cx));
         out.extend(self.sign_view(st, cx));
         out.extend(self.sign_confirm_view(st, cx));
         out.extend(self.page_tools_view(st, cx));
@@ -7281,10 +7325,25 @@ impl Workspace {
     }
 }
 
+/// `path` to the clipboard, as text.
+fn copy_path(path: &Path, cx: &mut App) {
+    cx.write_to_clipboard(ClipboardItem::new_string(path.display().to_string()))
+}
+
+/// `path` selected in the file manager (Explorer, Finder, or the folder).
+fn reveal_in_folder(path: PathBuf, cx: &mut App) {
+    cx.background_spawn(async move {
+        if let Err(e) = kitab_os::reveal_in_folder(&path) {
+            log::warn!("could not open the file manager: {e}");
+        }
+    })
+    .detach();
+}
+
 fn file_item_copy(path: &Path) -> MenuItem {
-    let text = path.display().to_string();
+    let path = path.to_path_buf();
     MenuItem::new("Copy file path", move |_, cx: &mut App| {
-        cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
+        copy_path(&path, cx)
     })
     .icon("copy")
 }
@@ -7297,15 +7356,7 @@ fn file_item_reveal(path: &Path) -> MenuItem {
         } else {
             "Show in folder"
         },
-        move |_, cx: &mut App| {
-            let path = path.clone();
-            cx.background_spawn(async move {
-                if let Err(e) = kitab_os::reveal_in_folder(&path) {
-                    log::warn!("could not open the file manager: {e}");
-                }
-            })
-            .detach();
-        },
+        move |_, cx: &mut App| reveal_in_folder(path.clone(), cx),
     )
     .icon("folder-open")
 }

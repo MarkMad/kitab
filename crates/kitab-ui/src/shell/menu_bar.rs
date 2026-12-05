@@ -105,6 +105,11 @@ const MENUS: &[BarMenu] = &[
             row!("Print…", "Ctrl+P", Doc, Print),
             row!("Make a PDF from pictures…", "", Nothing, ImagesToPdf),
             None,
+            row!("Copy file path", "Shift+Alt+C", Doc, CopyFilePath),
+            #[cfg(target_os = "macos")]
+            row!("Show in Finder", "Shift+Alt+R", Doc, ShowInFolder),
+            #[cfg(not(target_os = "macos"))]
+            row!("Show in folder", "Shift+Alt+R", Doc, ShowInFolder),
             row!("Close tab", "Ctrl+W", Doc, CloseTab),
             #[cfg(windows)]
             row!("Move to Recycle Bin…", "Del", Doc, MoveToTrashAsk),
@@ -143,6 +148,7 @@ const MENUS: &[BarMenu] = &[
             row!("Fit width", "Ctrl+2", Doc, FitWidth),
             row!("Fit page", "Ctrl+0", Doc, FitPage),
             row!("Actual size", "Ctrl+1", Doc, ActualSize),
+            row!("Custom zoom…", "Ctrl+Shift+Y", Doc, CustomZoom),
             None,
             row!("Single page", "Ctrl+6", Pages, SinglePage),
             row!("Two pages side by side", "Ctrl+7", Pages, TwoPages),

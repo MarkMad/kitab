@@ -23,6 +23,15 @@ pub const GROUPS: &[Group] = &[
             ("Go to tab 1–8", "Alt+1–8"),
             ("Go to the last tab", "Alt+9"),
             ("Home", "Ctrl+Shift+H"),
+            ("Copy file path", "Shift+Alt+C"),
+            (
+                if cfg!(target_os = "macos") {
+                    "Show in Finder"
+                } else {
+                    "Show in folder"
+                },
+                "Shift+Alt+R",
+            ),
             (
                 if cfg!(windows) {
                     "Move the file to the Recycle Bin (press twice)"
@@ -106,6 +115,7 @@ pub const GROUPS: &[Group] = &[
             ("Fit page", "Ctrl+0"),
             ("Actual size", "Ctrl+1"),
             ("Fit width", "Ctrl+2"),
+            ("Custom zoom", "Ctrl+Shift+Y"),
             ("Single page", "Ctrl+6"),
             ("Two pages side by side", "Ctrl+7"),
             ("Book view (cover alone, then pairs)", "Ctrl+8"),

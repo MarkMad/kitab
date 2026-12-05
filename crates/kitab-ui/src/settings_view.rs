@@ -1194,6 +1194,13 @@ fn lookup_rows(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
     .into_any_element()
 }
 
+/// Focus mode's full-screen switch, named for what it covers here.
+const FILL_SCREEN: &str = if cfg!(target_os = "macos") {
+    "Fill the whole screen, over the menu bar and Dock"
+} else {
+    "Fill the whole screen, over the taskbar"
+};
+
 fn minimal_rows(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
     let h = st.minimal_hides;
     let row = |id: &'static str, label: &'static str, on: bool, f: fn(&mut Style)| {
@@ -1218,6 +1225,9 @@ fn minimal_rows(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
             h.page_navigator,
             |s| s.minimal_hides.page_navigator = !s.minimal_hides.page_navigator,
         ))
+        .child(row("min-full-screen", FILL_SCREEN, h.full_screen, |s| {
+            s.minimal_hides.full_screen = !s.minimal_hides.full_screen
+        }))
         .into_any_element()
 }
 
