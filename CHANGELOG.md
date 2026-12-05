@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-06
+
+Custom zoom, shortcuts for Copy file path and Show in folder, and a Focus mode that fills the whole screen.
+
+### Added
+- **Custom zoom** (issue #47): View › Custom zoom…, the page's right-click menu, the command palette or Ctrl+Shift+Y open a small dialog. Type a zoom from 10 % to 640 %, or pick 50, 75, 100, 125, 150, 200 or 400 %. SumatraPDF users can put it on Ctrl+Y in keymap.json.
+- **Shortcuts for Copy file path and Show in folder** (issue #43): Shift+Alt+C and Shift+Alt+R, also in the File menu and the command palette. As actions (`CopyFilePath`, `ShowInFolder`) they can be bound to other keys in keymap.json.
+
+### Changed
+- **Focus mode fills the whole screen** (issue #46): F11 now covers the taskbar too, as it does in a browser, and leaving it puts the window back. Turn it off in Settings › Reading › Focus mode › Fill the whole screen.
+
+### Fixed
+- **Full screen hides the Windows taskbar**: in Focus mode and in presentation mode (F5), the taskbar stayed on top of the full-screen window on Windows 11. It now goes under the window, and comes back when you leave.
+
 ## [1.11.1] - 2026-12-03
 
 ### Fixed
