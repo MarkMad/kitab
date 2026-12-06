@@ -26,6 +26,7 @@ Run with the fixtures venv (it has PyMuPDF and Pillow):
 """
 import io
 import pathlib
+import subprocess
 
 import pymupdf as fitz
 from PIL import Image
@@ -153,6 +154,10 @@ def main() -> None:
     write_rc()
     linux_svgs()
     previews()
+    # CI checks formatting: the generated tables go through rustfmt.
+    subprocess.run(["rustfmt", "--edition", "2024",
+                    str(ROOT / "crates" / "kitab-os" / "src" / "doc_icon_svgs.rs"),
+                    str(ROOT / "crates" / "kitab-ui" / "src" / "doc_icon_previews.rs")], check=True)
 
 
 ICO_SIZES = (16, 24, 32, 48, 64, 128, 256)

@@ -3,109 +3,424 @@
 //! Settings › File types' previews of each document icon style.
 
 pub const DOC_ICON_PREVIEWS: &[(&str, &[u8])] = &[
-    ("doc-icons/classic/pdf-16.png", include_bytes!("../../../assets/doc-icons/classic/pdf-16.png")),
-    ("doc-icons/classic/epub-16.png", include_bytes!("../../../assets/doc-icons/classic/epub-16.png")),
-    ("doc-icons/classic/json-16.png", include_bytes!("../../../assets/doc-icons/classic/json-16.png")),
-    ("doc-icons/classic/md-16.png", include_bytes!("../../../assets/doc-icons/classic/md-16.png")),
-    ("doc-icons/classic/pdf-24.png", include_bytes!("../../../assets/doc-icons/classic/pdf-24.png")),
-    ("doc-icons/classic/epub-24.png", include_bytes!("../../../assets/doc-icons/classic/epub-24.png")),
-    ("doc-icons/classic/json-24.png", include_bytes!("../../../assets/doc-icons/classic/json-24.png")),
-    ("doc-icons/classic/md-24.png", include_bytes!("../../../assets/doc-icons/classic/md-24.png")),
-    ("doc-icons/classic/pdf-48.png", include_bytes!("../../../assets/doc-icons/classic/pdf-48.png")),
-    ("doc-icons/classic/epub-48.png", include_bytes!("../../../assets/doc-icons/classic/epub-48.png")),
-    ("doc-icons/classic/md-48.png", include_bytes!("../../../assets/doc-icons/classic/md-48.png")),
-    ("doc-icons/classic/json-48.png", include_bytes!("../../../assets/doc-icons/classic/json-48.png")),
-    ("doc-icons/classic/csv-48.png", include_bytes!("../../../assets/doc-icons/classic/csv-48.png")),
-    ("doc-icons/classic/txt-48.png", include_bytes!("../../../assets/doc-icons/classic/txt-48.png")),
-    ("doc-icons/classic/cbz-48.png", include_bytes!("../../../assets/doc-icons/classic/cbz-48.png")),
-    ("doc-icons/modern/pdf-16.png", include_bytes!("../../../assets/doc-icons/modern/pdf-16.png")),
-    ("doc-icons/modern/epub-16.png", include_bytes!("../../../assets/doc-icons/modern/epub-16.png")),
-    ("doc-icons/modern/json-16.png", include_bytes!("../../../assets/doc-icons/modern/json-16.png")),
-    ("doc-icons/modern/md-16.png", include_bytes!("../../../assets/doc-icons/modern/md-16.png")),
-    ("doc-icons/modern/pdf-24.png", include_bytes!("../../../assets/doc-icons/modern/pdf-24.png")),
-    ("doc-icons/modern/epub-24.png", include_bytes!("../../../assets/doc-icons/modern/epub-24.png")),
-    ("doc-icons/modern/json-24.png", include_bytes!("../../../assets/doc-icons/modern/json-24.png")),
-    ("doc-icons/modern/md-24.png", include_bytes!("../../../assets/doc-icons/modern/md-24.png")),
-    ("doc-icons/modern/pdf-48.png", include_bytes!("../../../assets/doc-icons/modern/pdf-48.png")),
-    ("doc-icons/modern/epub-48.png", include_bytes!("../../../assets/doc-icons/modern/epub-48.png")),
-    ("doc-icons/modern/md-48.png", include_bytes!("../../../assets/doc-icons/modern/md-48.png")),
-    ("doc-icons/modern/json-48.png", include_bytes!("../../../assets/doc-icons/modern/json-48.png")),
-    ("doc-icons/modern/csv-48.png", include_bytes!("../../../assets/doc-icons/modern/csv-48.png")),
-    ("doc-icons/modern/txt-48.png", include_bytes!("../../../assets/doc-icons/modern/txt-48.png")),
-    ("doc-icons/modern/cbz-48.png", include_bytes!("../../../assets/doc-icons/modern/cbz-48.png")),
-    ("doc-icons/dark/pdf-16.png", include_bytes!("../../../assets/doc-icons/dark/pdf-16.png")),
-    ("doc-icons/dark/epub-16.png", include_bytes!("../../../assets/doc-icons/dark/epub-16.png")),
-    ("doc-icons/dark/json-16.png", include_bytes!("../../../assets/doc-icons/dark/json-16.png")),
-    ("doc-icons/dark/md-16.png", include_bytes!("../../../assets/doc-icons/dark/md-16.png")),
-    ("doc-icons/dark/pdf-24.png", include_bytes!("../../../assets/doc-icons/dark/pdf-24.png")),
-    ("doc-icons/dark/epub-24.png", include_bytes!("../../../assets/doc-icons/dark/epub-24.png")),
-    ("doc-icons/dark/json-24.png", include_bytes!("../../../assets/doc-icons/dark/json-24.png")),
-    ("doc-icons/dark/md-24.png", include_bytes!("../../../assets/doc-icons/dark/md-24.png")),
-    ("doc-icons/dark/pdf-48.png", include_bytes!("../../../assets/doc-icons/dark/pdf-48.png")),
-    ("doc-icons/dark/epub-48.png", include_bytes!("../../../assets/doc-icons/dark/epub-48.png")),
-    ("doc-icons/dark/md-48.png", include_bytes!("../../../assets/doc-icons/dark/md-48.png")),
-    ("doc-icons/dark/json-48.png", include_bytes!("../../../assets/doc-icons/dark/json-48.png")),
-    ("doc-icons/dark/csv-48.png", include_bytes!("../../../assets/doc-icons/dark/csv-48.png")),
-    ("doc-icons/dark/txt-48.png", include_bytes!("../../../assets/doc-icons/dark/txt-48.png")),
-    ("doc-icons/dark/cbz-48.png", include_bytes!("../../../assets/doc-icons/dark/cbz-48.png")),
-    ("doc-icons/dark-modern/pdf-16.png", include_bytes!("../../../assets/doc-icons/dark-modern/pdf-16.png")),
-    ("doc-icons/dark-modern/epub-16.png", include_bytes!("../../../assets/doc-icons/dark-modern/epub-16.png")),
-    ("doc-icons/dark-modern/json-16.png", include_bytes!("../../../assets/doc-icons/dark-modern/json-16.png")),
-    ("doc-icons/dark-modern/md-16.png", include_bytes!("../../../assets/doc-icons/dark-modern/md-16.png")),
-    ("doc-icons/dark-modern/pdf-24.png", include_bytes!("../../../assets/doc-icons/dark-modern/pdf-24.png")),
-    ("doc-icons/dark-modern/epub-24.png", include_bytes!("../../../assets/doc-icons/dark-modern/epub-24.png")),
-    ("doc-icons/dark-modern/json-24.png", include_bytes!("../../../assets/doc-icons/dark-modern/json-24.png")),
-    ("doc-icons/dark-modern/md-24.png", include_bytes!("../../../assets/doc-icons/dark-modern/md-24.png")),
-    ("doc-icons/dark-modern/pdf-48.png", include_bytes!("../../../assets/doc-icons/dark-modern/pdf-48.png")),
-    ("doc-icons/dark-modern/epub-48.png", include_bytes!("../../../assets/doc-icons/dark-modern/epub-48.png")),
-    ("doc-icons/dark-modern/md-48.png", include_bytes!("../../../assets/doc-icons/dark-modern/md-48.png")),
-    ("doc-icons/dark-modern/json-48.png", include_bytes!("../../../assets/doc-icons/dark-modern/json-48.png")),
-    ("doc-icons/dark-modern/csv-48.png", include_bytes!("../../../assets/doc-icons/dark-modern/csv-48.png")),
-    ("doc-icons/dark-modern/txt-48.png", include_bytes!("../../../assets/doc-icons/dark-modern/txt-48.png")),
-    ("doc-icons/dark-modern/cbz-48.png", include_bytes!("../../../assets/doc-icons/dark-modern/cbz-48.png")),
-    ("doc-icons/outline/pdf-16.png", include_bytes!("../../../assets/doc-icons/outline/pdf-16.png")),
-    ("doc-icons/outline/epub-16.png", include_bytes!("../../../assets/doc-icons/outline/epub-16.png")),
-    ("doc-icons/outline/json-16.png", include_bytes!("../../../assets/doc-icons/outline/json-16.png")),
-    ("doc-icons/outline/md-16.png", include_bytes!("../../../assets/doc-icons/outline/md-16.png")),
-    ("doc-icons/outline/pdf-24.png", include_bytes!("../../../assets/doc-icons/outline/pdf-24.png")),
-    ("doc-icons/outline/epub-24.png", include_bytes!("../../../assets/doc-icons/outline/epub-24.png")),
-    ("doc-icons/outline/json-24.png", include_bytes!("../../../assets/doc-icons/outline/json-24.png")),
-    ("doc-icons/outline/md-24.png", include_bytes!("../../../assets/doc-icons/outline/md-24.png")),
-    ("doc-icons/outline/pdf-48.png", include_bytes!("../../../assets/doc-icons/outline/pdf-48.png")),
-    ("doc-icons/outline/epub-48.png", include_bytes!("../../../assets/doc-icons/outline/epub-48.png")),
-    ("doc-icons/outline/md-48.png", include_bytes!("../../../assets/doc-icons/outline/md-48.png")),
-    ("doc-icons/outline/json-48.png", include_bytes!("../../../assets/doc-icons/outline/json-48.png")),
-    ("doc-icons/outline/csv-48.png", include_bytes!("../../../assets/doc-icons/outline/csv-48.png")),
-    ("doc-icons/outline/txt-48.png", include_bytes!("../../../assets/doc-icons/outline/txt-48.png")),
-    ("doc-icons/outline/cbz-48.png", include_bytes!("../../../assets/doc-icons/outline/cbz-48.png")),
-    ("doc-icons/tile/pdf-16.png", include_bytes!("../../../assets/doc-icons/tile/pdf-16.png")),
-    ("doc-icons/tile/epub-16.png", include_bytes!("../../../assets/doc-icons/tile/epub-16.png")),
-    ("doc-icons/tile/json-16.png", include_bytes!("../../../assets/doc-icons/tile/json-16.png")),
-    ("doc-icons/tile/md-16.png", include_bytes!("../../../assets/doc-icons/tile/md-16.png")),
-    ("doc-icons/tile/pdf-24.png", include_bytes!("../../../assets/doc-icons/tile/pdf-24.png")),
-    ("doc-icons/tile/epub-24.png", include_bytes!("../../../assets/doc-icons/tile/epub-24.png")),
-    ("doc-icons/tile/json-24.png", include_bytes!("../../../assets/doc-icons/tile/json-24.png")),
-    ("doc-icons/tile/md-24.png", include_bytes!("../../../assets/doc-icons/tile/md-24.png")),
-    ("doc-icons/tile/pdf-48.png", include_bytes!("../../../assets/doc-icons/tile/pdf-48.png")),
-    ("doc-icons/tile/epub-48.png", include_bytes!("../../../assets/doc-icons/tile/epub-48.png")),
-    ("doc-icons/tile/md-48.png", include_bytes!("../../../assets/doc-icons/tile/md-48.png")),
-    ("doc-icons/tile/json-48.png", include_bytes!("../../../assets/doc-icons/tile/json-48.png")),
-    ("doc-icons/tile/csv-48.png", include_bytes!("../../../assets/doc-icons/tile/csv-48.png")),
-    ("doc-icons/tile/txt-48.png", include_bytes!("../../../assets/doc-icons/tile/txt-48.png")),
-    ("doc-icons/tile/cbz-48.png", include_bytes!("../../../assets/doc-icons/tile/cbz-48.png")),
-    ("doc-icons/glyph/pdf-16.png", include_bytes!("../../../assets/doc-icons/glyph/pdf-16.png")),
-    ("doc-icons/glyph/epub-16.png", include_bytes!("../../../assets/doc-icons/glyph/epub-16.png")),
-    ("doc-icons/glyph/json-16.png", include_bytes!("../../../assets/doc-icons/glyph/json-16.png")),
-    ("doc-icons/glyph/md-16.png", include_bytes!("../../../assets/doc-icons/glyph/md-16.png")),
-    ("doc-icons/glyph/pdf-24.png", include_bytes!("../../../assets/doc-icons/glyph/pdf-24.png")),
-    ("doc-icons/glyph/epub-24.png", include_bytes!("../../../assets/doc-icons/glyph/epub-24.png")),
-    ("doc-icons/glyph/json-24.png", include_bytes!("../../../assets/doc-icons/glyph/json-24.png")),
-    ("doc-icons/glyph/md-24.png", include_bytes!("../../../assets/doc-icons/glyph/md-24.png")),
-    ("doc-icons/glyph/pdf-48.png", include_bytes!("../../../assets/doc-icons/glyph/pdf-48.png")),
-    ("doc-icons/glyph/epub-48.png", include_bytes!("../../../assets/doc-icons/glyph/epub-48.png")),
-    ("doc-icons/glyph/md-48.png", include_bytes!("../../../assets/doc-icons/glyph/md-48.png")),
-    ("doc-icons/glyph/json-48.png", include_bytes!("../../../assets/doc-icons/glyph/json-48.png")),
-    ("doc-icons/glyph/csv-48.png", include_bytes!("../../../assets/doc-icons/glyph/csv-48.png")),
-    ("doc-icons/glyph/txt-48.png", include_bytes!("../../../assets/doc-icons/glyph/txt-48.png")),
-    ("doc-icons/glyph/cbz-48.png", include_bytes!("../../../assets/doc-icons/glyph/cbz-48.png")),
+    (
+        "doc-icons/classic/pdf-16.png",
+        include_bytes!("../../../assets/doc-icons/classic/pdf-16.png"),
+    ),
+    (
+        "doc-icons/classic/epub-16.png",
+        include_bytes!("../../../assets/doc-icons/classic/epub-16.png"),
+    ),
+    (
+        "doc-icons/classic/json-16.png",
+        include_bytes!("../../../assets/doc-icons/classic/json-16.png"),
+    ),
+    (
+        "doc-icons/classic/md-16.png",
+        include_bytes!("../../../assets/doc-icons/classic/md-16.png"),
+    ),
+    (
+        "doc-icons/classic/pdf-24.png",
+        include_bytes!("../../../assets/doc-icons/classic/pdf-24.png"),
+    ),
+    (
+        "doc-icons/classic/epub-24.png",
+        include_bytes!("../../../assets/doc-icons/classic/epub-24.png"),
+    ),
+    (
+        "doc-icons/classic/json-24.png",
+        include_bytes!("../../../assets/doc-icons/classic/json-24.png"),
+    ),
+    (
+        "doc-icons/classic/md-24.png",
+        include_bytes!("../../../assets/doc-icons/classic/md-24.png"),
+    ),
+    (
+        "doc-icons/classic/pdf-48.png",
+        include_bytes!("../../../assets/doc-icons/classic/pdf-48.png"),
+    ),
+    (
+        "doc-icons/classic/epub-48.png",
+        include_bytes!("../../../assets/doc-icons/classic/epub-48.png"),
+    ),
+    (
+        "doc-icons/classic/md-48.png",
+        include_bytes!("../../../assets/doc-icons/classic/md-48.png"),
+    ),
+    (
+        "doc-icons/classic/json-48.png",
+        include_bytes!("../../../assets/doc-icons/classic/json-48.png"),
+    ),
+    (
+        "doc-icons/classic/csv-48.png",
+        include_bytes!("../../../assets/doc-icons/classic/csv-48.png"),
+    ),
+    (
+        "doc-icons/classic/txt-48.png",
+        include_bytes!("../../../assets/doc-icons/classic/txt-48.png"),
+    ),
+    (
+        "doc-icons/classic/cbz-48.png",
+        include_bytes!("../../../assets/doc-icons/classic/cbz-48.png"),
+    ),
+    (
+        "doc-icons/modern/pdf-16.png",
+        include_bytes!("../../../assets/doc-icons/modern/pdf-16.png"),
+    ),
+    (
+        "doc-icons/modern/epub-16.png",
+        include_bytes!("../../../assets/doc-icons/modern/epub-16.png"),
+    ),
+    (
+        "doc-icons/modern/json-16.png",
+        include_bytes!("../../../assets/doc-icons/modern/json-16.png"),
+    ),
+    (
+        "doc-icons/modern/md-16.png",
+        include_bytes!("../../../assets/doc-icons/modern/md-16.png"),
+    ),
+    (
+        "doc-icons/modern/pdf-24.png",
+        include_bytes!("../../../assets/doc-icons/modern/pdf-24.png"),
+    ),
+    (
+        "doc-icons/modern/epub-24.png",
+        include_bytes!("../../../assets/doc-icons/modern/epub-24.png"),
+    ),
+    (
+        "doc-icons/modern/json-24.png",
+        include_bytes!("../../../assets/doc-icons/modern/json-24.png"),
+    ),
+    (
+        "doc-icons/modern/md-24.png",
+        include_bytes!("../../../assets/doc-icons/modern/md-24.png"),
+    ),
+    (
+        "doc-icons/modern/pdf-48.png",
+        include_bytes!("../../../assets/doc-icons/modern/pdf-48.png"),
+    ),
+    (
+        "doc-icons/modern/epub-48.png",
+        include_bytes!("../../../assets/doc-icons/modern/epub-48.png"),
+    ),
+    (
+        "doc-icons/modern/md-48.png",
+        include_bytes!("../../../assets/doc-icons/modern/md-48.png"),
+    ),
+    (
+        "doc-icons/modern/json-48.png",
+        include_bytes!("../../../assets/doc-icons/modern/json-48.png"),
+    ),
+    (
+        "doc-icons/modern/csv-48.png",
+        include_bytes!("../../../assets/doc-icons/modern/csv-48.png"),
+    ),
+    (
+        "doc-icons/modern/txt-48.png",
+        include_bytes!("../../../assets/doc-icons/modern/txt-48.png"),
+    ),
+    (
+        "doc-icons/modern/cbz-48.png",
+        include_bytes!("../../../assets/doc-icons/modern/cbz-48.png"),
+    ),
+    (
+        "doc-icons/dark/pdf-16.png",
+        include_bytes!("../../../assets/doc-icons/dark/pdf-16.png"),
+    ),
+    (
+        "doc-icons/dark/epub-16.png",
+        include_bytes!("../../../assets/doc-icons/dark/epub-16.png"),
+    ),
+    (
+        "doc-icons/dark/json-16.png",
+        include_bytes!("../../../assets/doc-icons/dark/json-16.png"),
+    ),
+    (
+        "doc-icons/dark/md-16.png",
+        include_bytes!("../../../assets/doc-icons/dark/md-16.png"),
+    ),
+    (
+        "doc-icons/dark/pdf-24.png",
+        include_bytes!("../../../assets/doc-icons/dark/pdf-24.png"),
+    ),
+    (
+        "doc-icons/dark/epub-24.png",
+        include_bytes!("../../../assets/doc-icons/dark/epub-24.png"),
+    ),
+    (
+        "doc-icons/dark/json-24.png",
+        include_bytes!("../../../assets/doc-icons/dark/json-24.png"),
+    ),
+    (
+        "doc-icons/dark/md-24.png",
+        include_bytes!("../../../assets/doc-icons/dark/md-24.png"),
+    ),
+    (
+        "doc-icons/dark/pdf-48.png",
+        include_bytes!("../../../assets/doc-icons/dark/pdf-48.png"),
+    ),
+    (
+        "doc-icons/dark/epub-48.png",
+        include_bytes!("../../../assets/doc-icons/dark/epub-48.png"),
+    ),
+    (
+        "doc-icons/dark/md-48.png",
+        include_bytes!("../../../assets/doc-icons/dark/md-48.png"),
+    ),
+    (
+        "doc-icons/dark/json-48.png",
+        include_bytes!("../../../assets/doc-icons/dark/json-48.png"),
+    ),
+    (
+        "doc-icons/dark/csv-48.png",
+        include_bytes!("../../../assets/doc-icons/dark/csv-48.png"),
+    ),
+    (
+        "doc-icons/dark/txt-48.png",
+        include_bytes!("../../../assets/doc-icons/dark/txt-48.png"),
+    ),
+    (
+        "doc-icons/dark/cbz-48.png",
+        include_bytes!("../../../assets/doc-icons/dark/cbz-48.png"),
+    ),
+    (
+        "doc-icons/dark-modern/pdf-16.png",
+        include_bytes!("../../../assets/doc-icons/dark-modern/pdf-16.png"),
+    ),
+    (
+        "doc-icons/dark-modern/epub-16.png",
+        include_bytes!("../../../assets/doc-icons/dark-modern/epub-16.png"),
+    ),
+    (
+        "doc-icons/dark-modern/json-16.png",
+        include_bytes!("../../../assets/doc-icons/dark-modern/json-16.png"),
+    ),
+    (
+        "doc-icons/dark-modern/md-16.png",
+        include_bytes!("../../../assets/doc-icons/dark-modern/md-16.png"),
+    ),
+    (
+        "doc-icons/dark-modern/pdf-24.png",
+        include_bytes!("../../../assets/doc-icons/dark-modern/pdf-24.png"),
+    ),
+    (
+        "doc-icons/dark-modern/epub-24.png",
+        include_bytes!("../../../assets/doc-icons/dark-modern/epub-24.png"),
+    ),
+    (
+        "doc-icons/dark-modern/json-24.png",
+        include_bytes!("../../../assets/doc-icons/dark-modern/json-24.png"),
+    ),
+    (
+        "doc-icons/dark-modern/md-24.png",
+        include_bytes!("../../../assets/doc-icons/dark-modern/md-24.png"),
+    ),
+    (
+        "doc-icons/dark-modern/pdf-48.png",
+        include_bytes!("../../../assets/doc-icons/dark-modern/pdf-48.png"),
+    ),
+    (
+        "doc-icons/dark-modern/epub-48.png",
+        include_bytes!("../../../assets/doc-icons/dark-modern/epub-48.png"),
+    ),
+    (
+        "doc-icons/dark-modern/md-48.png",
+        include_bytes!("../../../assets/doc-icons/dark-modern/md-48.png"),
+    ),
+    (
+        "doc-icons/dark-modern/json-48.png",
+        include_bytes!("../../../assets/doc-icons/dark-modern/json-48.png"),
+    ),
+    (
+        "doc-icons/dark-modern/csv-48.png",
+        include_bytes!("../../../assets/doc-icons/dark-modern/csv-48.png"),
+    ),
+    (
+        "doc-icons/dark-modern/txt-48.png",
+        include_bytes!("../../../assets/doc-icons/dark-modern/txt-48.png"),
+    ),
+    (
+        "doc-icons/dark-modern/cbz-48.png",
+        include_bytes!("../../../assets/doc-icons/dark-modern/cbz-48.png"),
+    ),
+    (
+        "doc-icons/outline/pdf-16.png",
+        include_bytes!("../../../assets/doc-icons/outline/pdf-16.png"),
+    ),
+    (
+        "doc-icons/outline/epub-16.png",
+        include_bytes!("../../../assets/doc-icons/outline/epub-16.png"),
+    ),
+    (
+        "doc-icons/outline/json-16.png",
+        include_bytes!("../../../assets/doc-icons/outline/json-16.png"),
+    ),
+    (
+        "doc-icons/outline/md-16.png",
+        include_bytes!("../../../assets/doc-icons/outline/md-16.png"),
+    ),
+    (
+        "doc-icons/outline/pdf-24.png",
+        include_bytes!("../../../assets/doc-icons/outline/pdf-24.png"),
+    ),
+    (
+        "doc-icons/outline/epub-24.png",
+        include_bytes!("../../../assets/doc-icons/outline/epub-24.png"),
+    ),
+    (
+        "doc-icons/outline/json-24.png",
+        include_bytes!("../../../assets/doc-icons/outline/json-24.png"),
+    ),
+    (
+        "doc-icons/outline/md-24.png",
+        include_bytes!("../../../assets/doc-icons/outline/md-24.png"),
+    ),
+    (
+        "doc-icons/outline/pdf-48.png",
+        include_bytes!("../../../assets/doc-icons/outline/pdf-48.png"),
+    ),
+    (
+        "doc-icons/outline/epub-48.png",
+        include_bytes!("../../../assets/doc-icons/outline/epub-48.png"),
+    ),
+    (
+        "doc-icons/outline/md-48.png",
+        include_bytes!("../../../assets/doc-icons/outline/md-48.png"),
+    ),
+    (
+        "doc-icons/outline/json-48.png",
+        include_bytes!("../../../assets/doc-icons/outline/json-48.png"),
+    ),
+    (
+        "doc-icons/outline/csv-48.png",
+        include_bytes!("../../../assets/doc-icons/outline/csv-48.png"),
+    ),
+    (
+        "doc-icons/outline/txt-48.png",
+        include_bytes!("../../../assets/doc-icons/outline/txt-48.png"),
+    ),
+    (
+        "doc-icons/outline/cbz-48.png",
+        include_bytes!("../../../assets/doc-icons/outline/cbz-48.png"),
+    ),
+    (
+        "doc-icons/tile/pdf-16.png",
+        include_bytes!("../../../assets/doc-icons/tile/pdf-16.png"),
+    ),
+    (
+        "doc-icons/tile/epub-16.png",
+        include_bytes!("../../../assets/doc-icons/tile/epub-16.png"),
+    ),
+    (
+        "doc-icons/tile/json-16.png",
+        include_bytes!("../../../assets/doc-icons/tile/json-16.png"),
+    ),
+    (
+        "doc-icons/tile/md-16.png",
+        include_bytes!("../../../assets/doc-icons/tile/md-16.png"),
+    ),
+    (
+        "doc-icons/tile/pdf-24.png",
+        include_bytes!("../../../assets/doc-icons/tile/pdf-24.png"),
+    ),
+    (
+        "doc-icons/tile/epub-24.png",
+        include_bytes!("../../../assets/doc-icons/tile/epub-24.png"),
+    ),
+    (
+        "doc-icons/tile/json-24.png",
+        include_bytes!("../../../assets/doc-icons/tile/json-24.png"),
+    ),
+    (
+        "doc-icons/tile/md-24.png",
+        include_bytes!("../../../assets/doc-icons/tile/md-24.png"),
+    ),
+    (
+        "doc-icons/tile/pdf-48.png",
+        include_bytes!("../../../assets/doc-icons/tile/pdf-48.png"),
+    ),
+    (
+        "doc-icons/tile/epub-48.png",
+        include_bytes!("../../../assets/doc-icons/tile/epub-48.png"),
+    ),
+    (
+        "doc-icons/tile/md-48.png",
+        include_bytes!("../../../assets/doc-icons/tile/md-48.png"),
+    ),
+    (
+        "doc-icons/tile/json-48.png",
+        include_bytes!("../../../assets/doc-icons/tile/json-48.png"),
+    ),
+    (
+        "doc-icons/tile/csv-48.png",
+        include_bytes!("../../../assets/doc-icons/tile/csv-48.png"),
+    ),
+    (
+        "doc-icons/tile/txt-48.png",
+        include_bytes!("../../../assets/doc-icons/tile/txt-48.png"),
+    ),
+    (
+        "doc-icons/tile/cbz-48.png",
+        include_bytes!("../../../assets/doc-icons/tile/cbz-48.png"),
+    ),
+    (
+        "doc-icons/glyph/pdf-16.png",
+        include_bytes!("../../../assets/doc-icons/glyph/pdf-16.png"),
+    ),
+    (
+        "doc-icons/glyph/epub-16.png",
+        include_bytes!("../../../assets/doc-icons/glyph/epub-16.png"),
+    ),
+    (
+        "doc-icons/glyph/json-16.png",
+        include_bytes!("../../../assets/doc-icons/glyph/json-16.png"),
+    ),
+    (
+        "doc-icons/glyph/md-16.png",
+        include_bytes!("../../../assets/doc-icons/glyph/md-16.png"),
+    ),
+    (
+        "doc-icons/glyph/pdf-24.png",
+        include_bytes!("../../../assets/doc-icons/glyph/pdf-24.png"),
+    ),
+    (
+        "doc-icons/glyph/epub-24.png",
+        include_bytes!("../../../assets/doc-icons/glyph/epub-24.png"),
+    ),
+    (
+        "doc-icons/glyph/json-24.png",
+        include_bytes!("../../../assets/doc-icons/glyph/json-24.png"),
+    ),
+    (
+        "doc-icons/glyph/md-24.png",
+        include_bytes!("../../../assets/doc-icons/glyph/md-24.png"),
+    ),
+    (
+        "doc-icons/glyph/pdf-48.png",
+        include_bytes!("../../../assets/doc-icons/glyph/pdf-48.png"),
+    ),
+    (
+        "doc-icons/glyph/epub-48.png",
+        include_bytes!("../../../assets/doc-icons/glyph/epub-48.png"),
+    ),
+    (
+        "doc-icons/glyph/md-48.png",
+        include_bytes!("../../../assets/doc-icons/glyph/md-48.png"),
+    ),
+    (
+        "doc-icons/glyph/json-48.png",
+        include_bytes!("../../../assets/doc-icons/glyph/json-48.png"),
+    ),
+    (
+        "doc-icons/glyph/csv-48.png",
+        include_bytes!("../../../assets/doc-icons/glyph/csv-48.png"),
+    ),
+    (
+        "doc-icons/glyph/txt-48.png",
+        include_bytes!("../../../assets/doc-icons/glyph/txt-48.png"),
+    ),
+    (
+        "doc-icons/glyph/cbz-48.png",
+        include_bytes!("../../../assets/doc-icons/glyph/cbz-48.png"),
+    ),
 ];
