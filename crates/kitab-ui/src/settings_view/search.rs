@@ -252,7 +252,7 @@ const INDEX: &[(Section, &str, &str)] = &[
     (
         Section::Shortcuts,
         "Keyboard shortcuts",
-        "keys keymap hotkeys bindings",
+        "keys keymap hotkeys bindings change customise customize rebind remap conflict",
     ),
     (Section::Shortcuts, "Your own keys", "keymap custom json"),
     (

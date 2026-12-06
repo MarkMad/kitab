@@ -70,7 +70,8 @@ fn strip_comments(text: &str) -> String {
 
 /// Read keymap.json. An empty file is no bindings.
 pub fn parse(text: &str) -> Result<Vec<UserBinding>, String> {
-    let clean = strip_comments(text);
+    // Some Windows editors start the file with a byte-order mark.
+    let clean = strip_comments(text.trim_start_matches('\u{feff}'));
     if clean.trim().is_empty() {
         return Ok(Vec::new());
     }
@@ -200,6 +201,58 @@ pub fn apply(cx: &mut App, user: &[UserBinding]) -> Vec<String> {
     errors
 }
 
+/// keymap.json as Settings › Shortcuts writes it: a short note, then the
+/// bindings, one entry per run of the same context (order kept: a later
+/// binding wins). Comments written by hand don't survive.
+pub fn to_json(user: &[UserBinding]) -> String {
+    let q = |s: &str| serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into());
+    let mut out = String::from(
+        "// Kitab key bindings, written by Settings › Shortcuts. You can edit them
+// here too: they add to the defaults and win over them. Keys look like
+// \"ctrl-shift-k\" or \"f5\"; null takes a default key away.
+[
+",
+    );
+    let mut runs: Vec<(Option<&str>, Vec<&UserBinding>)> = Vec::new();
+    for b in user {
+        match runs.last_mut() {
+            Some((ctx, list)) if *ctx == b.context.as_deref() => list.push(b),
+            _ => runs.push((b.context.as_deref(), vec![b])),
+        }
+    }
+    for (i, (ctx, list)) in runs.iter().enumerate() {
+        out.push_str("  {");
+        if let Some(c) = ctx {
+            out.push_str(&format!(" \"context\": {},", q(c)));
+        }
+        out.push_str(
+            " \"bindings\": {
+",
+        );
+        for (j, b) in list.iter().enumerate() {
+            let action = b.action.as_deref().map_or("null".to_string(), q);
+            let comma = if j + 1 < list.len() { "," } else { "" };
+            out.push_str(&format!(
+                "    {}: {action}{comma}
+",
+                q(&b.keys)
+            ));
+        }
+        out.push_str(if i + 1 < runs.len() {
+            "  } },
+"
+        } else {
+            "  } }
+"
+        });
+    }
+    out.push_str(
+        "]
+",
+    );
+    out
+}
+
 /// A new keymap.json: how it works, and every action there is.
 pub fn template(action_names: &[&str]) -> String {
     let mut names: Vec<&str> = action_names
@@ -235,6 +288,36 @@ pub fn template(action_names: &[&str]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_byte_order_mark_is_fine() {
+        let b =
+            parse("\u{feff}[ { \"bindings\": { \"f9\": \"OpenSettings\" } } ]").expect("parses");
+        assert_eq!(b.len(), 1);
+    }
+
+    #[test]
+    fn what_the_editor_writes_reads_back_the_same() {
+        let user = vec![
+            UserBinding {
+                keys: "ctrl-g".into(),
+                action: None,
+                context: Some("Reader".into()),
+            },
+            UserBinding {
+                keys: "ctrl-g".into(),
+                action: Some("ShowInFolder".into()),
+                context: Some("Workspace".into()),
+            },
+            UserBinding {
+                keys: "f9".into(),
+                action: Some("OpenGuide".into()),
+                context: None,
+            },
+        ];
+        assert_eq!(parse(&to_json(&user)).expect("parses"), user);
+        assert_eq!(parse(&to_json(&[])).expect("parses"), []);
+    }
 
     #[test]
     fn reads_bindings_contexts_and_nulls() {

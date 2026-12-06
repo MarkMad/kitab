@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Change any shortcut in Settings › Shortcuts**: search the commands, pick one, then Add another key and press it, or Remove a key. A key another command already uses shows which one, with Swap or Cancel; Reset puts a command's default keys back, and All / Changed shows only what you've changed. Commands with no key yet can get one. Changes apply at once and are saved in keymap.json, which you can still edit by hand.
+
+### Fixed
+- **keymap.json saved with a byte-order mark** (as some Windows editors do) is read instead of refused as not valid JSON.
+
 ## [1.13.0] - 2026-12-06
 
 A Darker text setting for PDFs, and sharper pages at zooms such as 105 %.

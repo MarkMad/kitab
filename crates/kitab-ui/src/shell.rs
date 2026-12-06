@@ -208,6 +208,10 @@ pub struct Workspace {
     palette: Option<palette_ui::Palette>,
     /// keymap.json's modified time when last read.
     keymap_mtime: Option<std::time::SystemTime>,
+    /// keymap.json as last read (or its mistake), for Settings › Shortcuts.
+    keymap_user: Result<Vec<crate::keymap::UserBinding>, String>,
+    /// Settings › Shortcuts' editor.
+    keys_ed: crate::settings_view::KeysEd,
     /// The window was full screen before presenting (it stays so after).
     was_fullscreen: bool,
     /// Focus mode put the window full screen, so leaving it goes back
@@ -379,6 +383,8 @@ impl Workspace {
             system: SystemInfo::default(),
             palette: None,
             keymap_mtime: None,
+            keymap_user: Ok(Vec::new()),
+            keys_ed: Default::default(),
             was_fullscreen: false,
             focus_fullscreen: false,
             present_carried: false,
@@ -4913,6 +4919,7 @@ impl Workspace {
         self.load_system_info(self.settings_section, cx);
         window.focus(&self.overlay_focus);
         self.new_settings_search(window, cx);
+        self.keys_search(cx);
         cx.notify();
     }
 
@@ -4981,6 +4988,7 @@ impl Workspace {
     }
 
     pub(crate) fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.keys_cancel(cx);
         if let Some(section) = self.settings.take() {
             if Style::get(cx).animations {
                 self.settings_closing = Some(section);
@@ -5055,6 +5063,11 @@ impl Workspace {
         self.settings_section = section;
         if self.settings.is_some() {
             self.settings = Some(section);
+        }
+        if section == Section::Shortcuts {
+            self.keys_search(cx);
+        } else {
+            self.keys_cancel(cx);
         }
         self.system.confirm_clear = false;
         self.system.confirm_unwatch = None;
@@ -7073,6 +7086,16 @@ impl Workspace {
                 &self.settings_scroll,
                 self.settings_found.clone(),
                 self.toolbar_sel,
+                crate::settings_view::KeysView {
+                    ed: &self.keys_ed,
+                    user: &self.keymap_user,
+                    query: self
+                        .keys_ed
+                        .search
+                        .as_ref()
+                        .map(|(f, _)| f.read(cx).text())
+                        .unwrap_or_default(),
+                },
                 window,
             ));
             let (scrim, panel) = if closing {

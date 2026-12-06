@@ -7,7 +7,6 @@
 use crate::icons::icon;
 use crate::settings::{DockAt, Layout, PageCorners, PageNav, TabsAt};
 use crate::shell::Workspace;
-use crate::shortcuts;
 use crate::style::{Style, hsla};
 use crate::tooltip::Tip;
 use gpui::{
@@ -18,8 +17,10 @@ use gpui::{
 use kitab_theme::{Accent, AccentPreset, Appearance, Density, Theme, hue_swatch};
 
 mod search;
+mod shortcuts_ui;
 mod system;
 mod toolbar_editor;
+pub use shortcuts_ui::{KeysEd, KeysView, Rec as KeysRec};
 pub use system::{CliStatus, SystemInfo, UpdateState};
 
 /// The custom accent's hex field.
@@ -200,9 +201,11 @@ pub fn panel(
     scroll: &gpui::ScrollHandle,
     found: Option<Found>,
     toolbar_sel: Option<crate::toolbar::Tool>,
+    keys: KeysView,
     window: &Window,
 ) -> AnyElement {
     let searching = !query.trim().is_empty();
+    let key_editor = section == Section::Shortcuts && !searching;
     FOUND.with(|f| *f.borrow_mut() = found.filter(|_| !searching));
     let rail = {
         let mut rail = div()
@@ -305,7 +308,7 @@ pub fn panel(
         Section::Home => home_section(&ws, st),
         Section::Library => system::library(&ws, sys, st),
         Section::FileTypes => system::file_types(&ws, sys, st),
-        Section::Shortcuts => shortcuts_section(&ws, st),
+        Section::Shortcuts => div().into_any_element(),
         Section::Signing => system::signing(&ws, sys, st),
         Section::Advanced => system::advanced(&ws, sys, st),
         Section::About => system::about(&ws, sys, st),
@@ -355,32 +358,42 @@ pub fn panel(
                         ),
                 ),
         )
-        .child(
-            div()
-                .id("settings-body")
-                .flex_1()
-                .overflow_y_scroll()
-                .track_scroll(scroll)
-                // Each section (and the search results) rises in when shown.
-                .child(crate::motion::enter(
-                    div()
-                        .relative()
-                        .flex()
-                        .flex_col()
-                        .gap(px(28.0))
-                        .px(px(24.0))
-                        .py(px(22.0))
-                        .child(body),
-                    ElementId::NamedInteger(
-                        "settings-section".into(),
-                        section as u64 + if searching { 100 } else { 0 },
-                    ),
-                    st.animations,
-                    crate::motion::From::Below(6.0),
-                    crate::motion::BASE,
-                    std::time::Duration::ZERO,
-                )),
-        );
+        .when(key_editor, |d| {
+            d.child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .child(shortcuts_ui::editor(&ws, keys, st)),
+            )
+        })
+        .when(!key_editor, |d| {
+            d.child(
+                div()
+                    .id("settings-body")
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .track_scroll(scroll)
+                    // Each section (and the search results) rises in when shown.
+                    .child(crate::motion::enter(
+                        div()
+                            .relative()
+                            .flex()
+                            .flex_col()
+                            .gap(px(28.0))
+                            .px(px(24.0))
+                            .py(px(22.0))
+                            .child(body),
+                        ElementId::NamedInteger(
+                            "settings-section".into(),
+                            section as u64 + if searching { 100 } else { 0 },
+                        ),
+                        st.animations,
+                        crate::motion::From::Below(6.0),
+                        crate::motion::BASE,
+                        std::time::Duration::ZERO,
+                    )),
+            )
+        });
 
     // Sized from the window: the panel sits in auto-sized wrappers (motion),
     // so a relative max width would resolve against its own content.
@@ -2902,60 +2915,6 @@ fn custom_picker(
 }
 
 // ── shortcuts ────────────────────────────────────────────────────────────
-
-fn shortcuts_section(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
-    let mut col = div()
-        .flex()
-        .flex_col()
-        .gap(px(24.0))
-        .child(system::keymap_row(ws, st));
-    for g in shortcuts::GROUPS {
-        let mut list = div()
-            .flex()
-            .flex_col()
-            .rounded(px(12.0))
-            .bg(st.c(|c| c.panel))
-            .shadow(st.well());
-        let last = g.rows.len().saturating_sub(1);
-        for (i, (what, keys)) in g.rows.iter().enumerate() {
-            let mut caps = div().flex().items_center().gap(px(4.0));
-            let keys = shortcuts::for_os(keys);
-            for (ai, alt) in keys.split(" / ").enumerate() {
-                if ai > 0 {
-                    caps = caps.child(
-                        div()
-                            .px(px(4.0))
-                            .text_size(px(11.0))
-                            .text_color(st.c(|c| c.faint))
-                            .child("or"),
-                    );
-                }
-                for cap in shortcuts::caps(alt) {
-                    caps = caps.child(keycap(cap, st));
-                }
-            }
-            list = list.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(12.0))
-                    .min_h(px(38.0))
-                    .px(px(14.0))
-                    .when(i < last, |d| d.border_b_1().border_color(st.c(|c| c.line)))
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_size(st.px(|m| m.ui_text))
-                            .text_color(st.c(|c| c.text))
-                            .child(*what),
-                    )
-                    .child(caps),
-            );
-        }
-        col = col.child(group(g.title, None, list, st));
-    }
-    col.into_any_element()
-}
 
 fn keycap(text: &str, st: &Style) -> AnyElement {
     div()
