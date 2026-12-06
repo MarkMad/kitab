@@ -1251,6 +1251,7 @@ fn lookup_rows(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
         .px(px(12.0))
         .flex()
         .items_center()
+        .justify_between()
         .gap(px(6.0))
         .rounded(st.px(|m| m.control_radius))
         .bg(st.c(|c| c.raised))
@@ -1384,6 +1385,7 @@ fn language_picker(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
         .px(px(12.0))
         .flex()
         .items_center()
+        .justify_between()
         .gap(px(6.0))
         .rounded(st.px(|m| m.control_radius))
         .bg(st.c(|c| c.raised))
@@ -1501,6 +1503,7 @@ fn font_button(
         .px(px(12.0))
         .flex()
         .items_center()
+        .justify_between()
         .gap(px(6.0))
         .rounded(st.px(|m| m.control_radius))
         .bg(st.c(|c| c.raised))
@@ -2356,6 +2359,7 @@ fn read_aloud_rows(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
         let ws = ws.clone();
         button("read-aloud-voice", name.into())
             .max_w(px(300.0))
+            .justify_between()
             .child(
                 svg()
                     .path(icon("chevron-down"))

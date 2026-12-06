@@ -279,10 +279,16 @@ fn icon_style(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
                 )
                 .child(picker),
         )
-        .child(div().flex().child(super::doc_icon_strip(style, 48, st)))
         .child(
             div()
                 .flex()
+                .justify_center()
+                .child(super::doc_icon_strip(style, 48, st)),
+        )
+        .child(
+            div()
+                .flex()
+                .justify_center()
                 .items_start()
                 .gap(px(8.0))
                 .text_size(px(12.0))
