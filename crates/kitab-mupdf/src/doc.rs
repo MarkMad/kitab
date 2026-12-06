@@ -290,16 +290,26 @@ pub(crate) fn can_fill_forms(pdf: &PdfDocument) -> bool {
     ffi::permissions(pdf).is_none_or(|p| p.fill_forms)
 }
 
+/// Call it straight after the page count was taken at the document's current
+/// layout (`book_outline` reads MuPDF's per-chapter counts).
 fn describe(handle: &Handle, format: Format, page_count: u32, reflowable: bool) -> DocInfo {
-    // A PDF's sizes come from its page tree; loading every page (with its
-    // annotations and resources) only to measure it made opening a long
-    // PDF slow and left every page's objects parsed in memory.
-    let page_sizes = (0..page_count)
-        .map(|i| match handle {
-            Handle::Pdf(pdf) => pdf_page_size(pdf, i).unwrap_or_else(|| page_size(handle, i)),
-            Handle::Other(_) => page_size(handle, i),
-        })
-        .collect();
+    let page_sizes = match handle {
+        // A PDF's sizes come from its page tree; loading every page (with its
+        // annotations and resources) only to measure it made opening a long
+        // PDF slow and left every page's objects parsed in memory.
+        Handle::Pdf(pdf) => (0..page_count)
+            .map(|i| pdf_page_size(pdf, i).unwrap_or_else(|| page_size(handle, i)))
+            .collect(),
+        // Every page of a book MuPDF lays out (EPUB, fixed layout too, FB2,
+        // MOBI, TXT) is the size it was laid out at. Measuring each one cost
+        // far more than it says: MuPDF finds an EPUB's page n by counting the
+        // pages of every chapter before it, walking its chapter list from the
+        // start for each, so a 7,500-chapter EPUB took hours to open.
+        Handle::Other(doc) if doc.is_reflowable().unwrap_or(false) => {
+            vec![page_size(doc, 0); page_count as usize]
+        }
+        Handle::Other(doc) => (0..page_count).map(|i| page_size(doc, i)).collect(),
+    };
     let (outline, permissions, encryption, repaired) = match handle {
         Handle::Pdf(pdf) => (
             load_outline(pdf, page_count),
@@ -308,7 +318,7 @@ fn describe(handle: &Handle, format: Format, page_count: u32, reflowable: bool) 
             ffi::was_repaired(pdf).unwrap_or(false),
         ),
         Handle::Other(doc) => {
-            let items = doc.outlines().unwrap_or_default();
+            let items = book_outline(doc);
             let mut budget = MAX_OUTLINE_ITEMS;
             (
                 convert_outline(items, &[], page_count, 0, &mut budget),
@@ -531,6 +541,31 @@ fn load_outline(pdf: &PdfDocument, page_count: u32) -> Vec<OutlineItem> {
     let flags = outline_open_flags(pdf);
     let mut budget = MAX_OUTLINE_ITEMS;
     convert_outline(items, &flags, page_count, 0, &mut budget)
+}
+
+/// The outline of a document that isn't a PDF, each entry's page worked out
+/// from a table of where each chapter starts. Call it straight after the page
+/// count, as `ffi::chapter_pages` asks. The `mupdf` crate's own walk, which
+/// asks MuPDF for every entry's page (a walk over all the chapters before it,
+/// each found from the start of MuPDF's chapter list), is kept for when the
+/// pointers can't be read.
+fn book_outline(doc: &Document) -> Vec<mupdf::Outline> {
+    let starts: Option<Vec<u32>> = ffi::chapter_pages(doc).map(|pages| {
+        pages
+            .iter()
+            .scan(0u32, |next, &n| {
+                let start = *next;
+                *next = next.saturating_add(n);
+                Some(start)
+            })
+            .collect()
+    });
+    starts
+        .and_then(|starts| {
+            let page_of = |chapter: u32, page: u32| starts.get(chapter as usize)?.checked_add(page);
+            ffi::outline(doc, &page_of, MAX_OUTLINE_ITEMS, MAX_OUTLINE_DEPTH)
+        })
+        .unwrap_or_else(|| doc.outlines().unwrap_or_default())
 }
 
 fn convert_outline(
