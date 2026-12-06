@@ -1245,7 +1245,9 @@ fn lookup_rows(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
         ));
     }
     let ws2 = ws.clone();
+    let spot = DropAnchor::default();
     let picker = crate::kbd::stop_solid(div().id("lookup-lang"), st)
+        .relative()
         .h(st.px(|m| m.control_height))
         .max_w(px(260.0))
         .px(px(12.0))
@@ -1274,8 +1276,9 @@ fn lookup_rows(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
                 .flex_none()
                 .text_color(st.c(|c| c.muted)),
         )
+        .child(spot.probe())
         .on_click(move |e: &gpui::ClickEvent, window, cx| {
-            let at = e.position();
+            let at = spot.at(e);
             let _ = ws2.update(cx, |ws, cx| ws.lookup_language_menu(at, window, cx));
         })
         .into_any_element();
@@ -1373,13 +1376,38 @@ fn code_preview(t: kitab_theme::CodeTheme, st: &Style) -> AnyElement {
 
 pub(crate) type Click = Box<dyn Fn(&mut Window, &mut App)>;
 
+/// Where a drop-down button is, so its menu opens under the button's left
+/// edge rather than at the click (the chevron sits at the far right). Put
+/// `probe()` in the button (made `.relative()`), then open at `at(e)`.
+#[derive(Clone, Default)]
+pub(crate) struct DropAnchor(std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>);
+
+impl DropAnchor {
+    pub(crate) fn probe(&self) -> impl IntoElement {
+        let cell = self.0.clone();
+        gpui::canvas(move |b, _, _| cell.set(Some(b)), |_, _, _, _| {})
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+    }
+
+    pub(crate) fn at(&self, e: &gpui::ClickEvent) -> gpui::Point<gpui::Pixels> {
+        self.0
+            .get()
+            .map_or(e.position(), |b| point(b.left(), b.bottom() + px(4.0)))
+    }
+}
+
 /// A click handler that changes the look and saves settings.json.
 /// Settings › Appearance › Language: a dropdown, as twelve languages and
 /// System don't fit a row of buttons. It names the language System picked.
 fn language_picker(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
     let name = language_label(&st.language);
     let ws = ws.clone();
+    let spot = DropAnchor::default();
     crate::kbd::stop_solid(div().id("language"), st)
+        .relative()
         .h(st.px(|m| m.control_height))
         .max_w(px(300.0))
         .px(px(12.0))
@@ -1404,8 +1432,9 @@ fn language_picker(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
                 .flex_none()
                 .text_color(st.c(|c| c.muted)),
         )
+        .child(spot.probe())
         .on_click(move |e: &gpui::ClickEvent, window, cx| {
-            let at = e.position();
+            let at = spot.at(e);
             let _ = ws.update(cx, |ws, cx| ws.language_menu(at, window, cx));
         })
         .into_any_element()
@@ -1497,7 +1526,9 @@ fn font_button(
     st: &Style,
     open: impl Fn(gpui::Point<gpui::Pixels>, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
+    let spot = DropAnchor::default();
     crate::kbd::stop_solid(div().id(id), st)
+        .relative()
         .h(st.px(|m| m.control_height))
         .max_w(px(300.0))
         .px(px(12.0))
@@ -1522,7 +1553,8 @@ fn font_button(
                 .flex_none()
                 .text_color(st.c(|c| c.muted)),
         )
-        .on_click(move |e: &gpui::ClickEvent, window, cx| open(e.position(), window, cx))
+        .child(spot.probe())
+        .on_click(move |e: &gpui::ClickEvent, window, cx| open(spot.at(e), window, cx))
         .into_any_element()
 }
 
@@ -2357,7 +2389,9 @@ fn read_aloud_rows(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
     };
     let pick = {
         let ws = ws.clone();
+        let spot = DropAnchor::default();
         button("read-aloud-voice", name.into())
+            .relative()
             .max_w(px(300.0))
             .justify_between()
             .child(
@@ -2367,8 +2401,9 @@ fn read_aloud_rows(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
                     .flex_none()
                     .text_color(st.c(|c| c.muted)),
             )
+            .child(spot.probe())
             .on_click(move |e: &gpui::ClickEvent, window, cx| {
-                let at = e.position();
+                let at = spot.at(e);
                 let _ = ws.update(cx, |ws, cx| ws.voice_menu(at, window, cx));
             })
     };

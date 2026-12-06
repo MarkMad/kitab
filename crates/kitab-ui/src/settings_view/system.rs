@@ -213,7 +213,9 @@ fn icon_style(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
         format!("The icons of {by} are part of its package, so they stay Classic.")
     };
     let ws2 = ws.clone();
+    let spot = super::DropAnchor::default();
     let picker = crate::kbd::stop_solid(div().id("icon-style"), st)
+        .relative()
         .h(st.px(|m| m.control_height) + px(4.0))
         .pl(px(3.0))
         .pr(px(10.0))
@@ -237,11 +239,12 @@ fn icon_style(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
                 .flex_none()
                 .text_color(st.c(|c| c.muted)),
         )
+        .child(spot.probe())
         .when(can, |d| {
             d.cursor_pointer()
                 .hover(|d| d.bg(st.raised_hover()))
                 .on_click(move |e: &gpui::ClickEvent, window, cx| {
-                    let at = e.position();
+                    let at = spot.at(e);
                     let _ = ws2.update(cx, |ws, cx| ws.icon_style_menu(at, window, cx));
                 })
         })
