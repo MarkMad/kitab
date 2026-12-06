@@ -243,6 +243,11 @@ const INDEX: &[(Section, &str, &str)] = &[
         "Default app",
         "file types associations open with pdf epub default",
     ),
+    (
+        Section::FileTypes,
+        "File icons",
+        "icon style document icons modern dark outline classic file manager explorer finder",
+    ),
     (Section::FileTypes, "Thumbnails", "explorer preview icons"),
     (
         Section::FileTypes,

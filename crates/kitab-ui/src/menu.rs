@@ -60,6 +60,9 @@ pub enum MenuItem {
         checked: bool,
         disabled: bool,
         run: Handler,
+        /// Drawn at the row's end, the row made taller for it: a preview
+        /// (Settings › File types › Icon style's icons).
+        trail: Option<RowBuilder>,
     },
     Separator,
     /// A small heading over a group.
@@ -81,7 +84,15 @@ impl MenuItem {
             checked: false,
             disabled: false,
             run: Rc::new(run),
+            trail: None,
         }
+    }
+
+    pub fn trail(mut self, build: impl Fn(&Style, &mut App) -> AnyElement + 'static) -> Self {
+        if let Self::Row { trail, .. } = &mut self {
+            *trail = Some(Rc::new(build));
+        }
+        self
     }
 
     pub fn icon(mut self, name: &'static str) -> Self {
@@ -320,8 +331,10 @@ pub fn panel(
                 checked,
                 disabled,
                 run,
+                trail,
             } => {
                 let run = run.clone();
+                let trail = trail.as_ref().map(|b| b(st, cx));
                 let close = close.clone();
                 let disabled = *disabled;
                 let fg = if disabled {
@@ -332,7 +345,8 @@ pub fn panel(
                 rows.push(
                     div()
                         .id(("menu-row", i))
-                        .h(st.px(|m| m.control_height))
+                        .when(trail.is_none(), |d| d.h(st.px(|m| m.control_height)))
+                        .when(trail.is_some(), |d| d.py(px(5.0)))
                         .px(px(10.0))
                         .flex()
                         .items_center()
@@ -386,6 +400,7 @@ pub fn panel(
                                 .text_color(st.c(|c| c.faint))
                                 .child(crate::shortcuts::for_os(k).into_owned())
                         }))
+                        .children(trail)
                         .into_any_element(),
                 );
             }

@@ -6257,6 +6257,29 @@ impl Workspace {
         self.open_menu(at, false, 240.0, items, window, cx);
     }
 
+    /// Settings › File types › Icon style: each style, its icons beside it.
+    pub(crate) fn icon_style_menu(
+        &mut self,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use kitab_os::assoc::IconStyle;
+        let current = Style::get(cx).doc_icons;
+        let items = IconStyle::ALL
+            .into_iter()
+            .map(|s| {
+                MenuItem::new(
+                    s.name(),
+                    self.on_ws(cx, move |ws, _, cx| ws.set_doc_icons(s, cx)),
+                )
+                .checked(current == s)
+                .trail(move |st, _| crate::settings_view::doc_icon_strip(s, 24, st))
+            })
+            .collect();
+        self.open_menu(at, false, 300.0, items, window, cx);
+    }
+
     /// The toolbar editor's +: every tool not on `bar`, by group, saying
     /// where it is now. Picking one puts it at the end of `bar`.
     pub(crate) fn toolbar_add_menu(

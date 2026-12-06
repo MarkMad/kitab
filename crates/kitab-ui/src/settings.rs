@@ -811,6 +811,9 @@ pub struct Settings {
     /// File, Edit, View, Go, Tools and Help under the title bar
     /// (Settings › Appearance). Off unless asked for.
     pub menu_bar: bool,
+    /// How the files Kitab opens look in the file manager (Settings › File
+    /// types). Classic unless changed.
+    pub doc_icons: kitab_os::assoc::IconStyle,
     /// Read aloud's voice, speed and tone (Settings › Reading).
     pub read_aloud: ReadAloud,
     /// Home: covers or a list, the covers' size, and what's above them.
@@ -973,6 +976,7 @@ impl Default for Settings {
             tab_count: false,
             tab_arrows: true,
             menu_bar: false,
+            doc_icons: kitab_os::assoc::IconStyle::Classic,
             read_aloud: ReadAloud::default(),
             home_layout: HomeLayout::Covers,
             cover_size: CoverSize::Medium,
@@ -1068,6 +1072,8 @@ struct File {
     tab_count: bool,
     tab_arrows: bool,
     menu_bar: bool,
+    /// An `IconStyle` id; "" (older files) is Classic.
+    doc_icons: String,
     read_aloud: ReadAloud,
     home_layout: HomeLayout,
     cover_size: CoverSize,
@@ -1221,6 +1227,7 @@ impl From<Settings> for File {
             tab_count: s.tab_count,
             tab_arrows: s.tab_arrows,
             menu_bar: s.menu_bar,
+            doc_icons: s.doc_icons.id().to_string(),
             read_aloud: s.read_aloud,
             home_layout: s.home_layout,
             cover_size: s.cover_size,
@@ -1312,6 +1319,7 @@ impl Settings {
             tab_count: f.tab_count,
             tab_arrows: f.tab_arrows,
             menu_bar: f.menu_bar,
+            doc_icons: kitab_os::assoc::IconStyle::from_id(&f.doc_icons).unwrap_or_default(),
             read_aloud: f.read_aloud.clamped(),
             home_layout: f.home_layout,
             cover_size: f.cover_size,
@@ -1471,6 +1479,7 @@ mod tests {
             tab_count: true,
             tab_arrows: false,
             menu_bar: true,
+            doc_icons: kitab_os::assoc::IconStyle::DarkModern,
             read_aloud: ReadAloud {
                 voice: "MSTTS_V110_enUS_ZiraM".into(),
                 voice_name: "Microsoft Zira".into(),

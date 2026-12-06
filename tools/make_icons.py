@@ -2,11 +2,12 @@
 """Kitab's app icon and document icons, for every platform, from one script.
 
 The app icon is concept F ("Ribbon"): a dark bookmark ribbon on an amber tile.
-Document icons are a paper page with a folded corner, the amber ribbon, and a
-coloured band naming the format (PDF, EPUB, MD, ...). Shapes and text are SVG
-drawn by MuPDF (PyMuPDF); the tile's amber gradient is laid in with Pillow,
-since MuPDF's SVG reader has no gradients. Text uses MuPDF's built-in Nimbus
-Sans Bold (URW, shipped with MuPDF).
+Document icons come in five styles (tools/doc_icons.py; DESIGN.md § Document
+icons): Classic is the one packages install, and Settings › File types can
+switch to another where Kitab sets up its own file types (Windows outside the
+Store, Linux outside Flatpak). Shapes and text are SVG drawn by MuPDF
+(PyMuPDF); gradients are laid in with Pillow and numpy, since MuPDF's SVG
+reader has none. Text uses MuPDF's built-in Nimbus Sans Bold (URW).
 
 Writes (committed, so packaging needs no Python):
   assets/brand/kitab.svg                         master app icon (flat amber)
@@ -15,6 +16,10 @@ Writes (committed, so packaging needs no Python):
   packaging/linux/icons/hicolor/<n>x<n>/apps/dev.t21.kitab.png
   packaging/linux/icons/hicolor/<n>x<n>/mimetypes/dev.t21.kitab-<ext>.png
   packaging/linux/icons/hicolor/scalable/...     the SVGs
+  packaging/windows/doc-<style>-<ext>.ico        the other styles, and kitab.rc listing all
+  crates/kitab-os/src/doc_icon_svgs.rs           every style as SVG, for Linux to install
+  assets/doc-icons/<style>/<ext>-<n>.png         Settings' previews (2x), and
+  crates/kitab-ui/src/doc_icon_previews.rs       the table that embeds them
 
 Run with the fixtures venv (it has PyMuPDF and Pillow):
   tests\\fixtures\\tools\\.venv\\Scripts\\python tools\\make_icons.py
@@ -24,6 +29,8 @@ import pathlib
 
 import pymupdf as fitz
 from PIL import Image
+
+import doc_icons
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PKG = ROOT / "packaging"
@@ -85,30 +92,6 @@ def tile_mask_svg() -> str:
 <rect x="64" y="64" width="896" height="896" rx="216" fill="#000"/></svg>'''
 
 
-def doc_svg(label: str, color: str, with_text: bool) -> str:
-    # Page 680 x 860 centred; folded corner top right; ribbon top left; band at the foot.
-    x0, y0, x1, y1, fold = 172, 82, 852, 942, 190
-    page = (f'<path d="M{x0 + 40} {y0} H{x1 - fold} L{x1} {y0 + fold} V{y1 - 40} '
-            f'Q{x1} {y1} {x1 - 40} {y1} H{x0 + 40} Q{x0} {y1} {x0} {y1 - 40} V{y0 + 40} '
-            f'Q{x0} {y0} {x0 + 40} {y0} Z" fill="#FBFAF7" stroke="#C9C4B8" stroke-width="10"/>')
-    corner = (f'<path d="M{x1 - fold} {y0} V{y0 + fold - 30} Q{x1 - fold} {y0 + fold} {x1 - fold + 30} {y0 + fold} '
-              f'H{x1} Z" fill="#E4DED2" stroke="#C9C4B8" stroke-width="10" stroke-linejoin="round"/>')
-    ribbon = f'<path d="M260 {y0} H352 V350 L306 312 L260 350 Z" fill="{AMBER}"/>'
-    lines = "".join(
-        f'<rect x="250" y="{y}" width="{w}" height="26" rx="13" fill="#D8D3C8"/>'
-        for y, w in [(420, 520), (482, 520), (544, 380)]
-    )
-    band_y = 640
-    band = f'<rect x="{x0}" y="{band_y}" width="{x1 - x0}" height="230" fill="{color}"/>'
-    text = ""
-    if with_text:
-        size = 190 if len(label) <= 3 else 150 if len(label) == 4 else 122
-        text = (f'<text x="512" y="{band_y + 115 + size * 0.36:.0f}" font-family="Helvetica" font-weight="bold" '
-                f'font-size="{size}" text-anchor="middle" fill="#FFFFFF">{label}</text>')
-    return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
-{page}{band}{corner}{ribbon}{lines if with_text else ""}{text}</svg>'''
-
-
 def render(svg: str, px: int) -> Image.Image:
     doc = fitz.open(stream=svg.encode(), filetype="svg")
     pix = doc[0].get_pixmap(matrix=fitz.Matrix(px / 1024, px / 1024), alpha=True)
@@ -131,12 +114,9 @@ def app_icon(px: int) -> Image.Image:
     return out.resize((px, px), Image.LANCZOS)
 
 
-def doc_icon(ext: str, px: int) -> Image.Image:
+def doc_icon(ext: str, px: int, style: str = "classic") -> Image.Image:
     label, color = DOCS[ext]
-    big = max(px, 256) * 2
-    # Below 32 px the label can't be read: keep the band, drop the text.
-    img = render(doc_svg(label, color, with_text=px >= 32), big)
-    return img.resize((px, px), Image.LANCZOS)
+    return doc_icons.icon(style, label, color, px)
 
 
 def write_set(name: str, make, ico: pathlib.Path, icns: pathlib.Path, linux_dir: str, linux_name: str):
@@ -164,10 +144,99 @@ def main() -> None:
     (scal / "apps" / "dev.t21.kitab.svg").write_text(app_svg(flat_fill=True), encoding="utf8")
     write_set("app", app_icon, PKG / "windows" / "kitab.ico", PKG / "macos" / "Kitab.icns", "apps", "dev.t21.kitab")
     for ext, (label, color) in DOCS.items():
-        (scal / "mimetypes" / f"dev.t21.kitab-{ext}.svg").write_text(doc_svg(label, color, True), encoding="utf8")
+        (scal / "mimetypes" / f"dev.t21.kitab-{ext}.svg").write_text(
+            doc_icons.svg("classic", label, color, 64), encoding="utf8")
         write_set(ext, lambda s, e=ext: doc_icon(e, s),
                   PKG / "windows" / f"doc-{ext}.ico", PKG / "macos" / f"doc-{ext}.icns",
                   "mimetypes", f"dev.t21.kitab-{ext}")
+    other_styles()
+    write_rc()
+    linux_svgs()
+    previews()
+
+
+ICO_SIZES = (16, 24, 32, 48, 64, 128, 256)
+
+
+def other_styles() -> None:
+    """Windows icons for every style but Classic (kitab.exe carries them all)."""
+    for style, _ in doc_icons.STYLES[1:]:
+        for ext in DOCS:
+            images = {s: doc_icon(ext, s, style) for s in ICO_SIZES}
+            images[256].save(PKG / "windows" / f"doc-{style}-{ext}.ico", sizes=[(s, s) for s in ICO_SIZES],
+                             append_images=[images[s] for s in ICO_SIZES[:-1]])
+        print(f"{style}: {len(DOCS)} icons")
+
+
+def rc_ids() -> dict:
+    """Format -> Classic's resource id, as kitab.rc has them (FILE_TYPES in
+    kitab-os's assoc.rs points at these)."""
+    import re
+    rc = (PKG / "windows" / "kitab.rc").read_text(encoding="utf8")
+    return {ext: int(i) for i, ext in re.findall(r'^(\d+) ICON "doc-([a-z0-9]+)\.ico"', rc, re.M)}
+
+
+def write_rc() -> None:
+    """kitab.rc: the app icon, then each style's document icons, style n at
+    Classic's id + 100 n (kitab-os's assoc::IconStyle::offset)."""
+    ids = rc_ids()
+    missing = set(DOCS) - set(ids)
+    assert not missing, f"no resource id for {missing}: add them to kitab.rc"
+    lines = ["// SPDX-License-Identifier: AGPL-3.0-or-later",
+             "// Icons in kitab.exe. GPUI loads icon 1 for the window and taskbar; file",
+             "// associations point at the document icons as \"kitab.exe,-<id>\": Classic's",
+             "// at 101..., each other style 100 further on (Settings › File types).",
+             "// Generated by tools/make_icons.py.",
+             '1 ICON "kitab.ico"']
+    for n, (style, _) in enumerate(doc_icons.STYLES):
+        for ext, i in sorted(ids.items(), key=lambda kv: kv[1]):
+            name = f"doc-{ext}.ico" if n == 0 else f"doc-{style}-{ext}.ico"
+            lines.append(f'{i + 100 * n} ICON "{name}"')
+    (PKG / "windows" / "kitab.rc").write_text("\n".join(lines) + "\n", encoding="utf8")
+
+
+def linux_svgs() -> None:
+    """Every style as SVG (16, 24 and the rest), for Kitab to put in the user's
+    icon theme on Linux."""
+    out = ["// SPDX-License-Identifier: AGPL-3.0-or-later",
+           "// Generated by tools/make_icons.py: don't edit.",
+           "//! Document icons as SVG, by style and format: (style, format, 16 px,",
+           "//! 24 px, 32 px and up). Linux puts the chosen style in the user's icon theme.",
+           "",
+           "pub const DOC_ICON_SVGS: &[(&str, &str, &str, &str, &str)] = &["]
+    for style, _ in doc_icons.STYLES:
+        for ext, (label, color) in DOCS.items():
+            svgs = [doc_icons.svg(style, label, color, p) for p in (16, 24, 64)]
+            out.append(f'    ("{style}", "{ext}", r##"{svgs[0]}"##, r##"{svgs[1]}"##, r##"{svgs[2]}"##),')
+    out.append("];")
+    (ROOT / "crates" / "kitab-os" / "src" / "doc_icon_svgs.rs").write_text("\n".join(out) + "\n", encoding="utf8")
+
+
+PREVIEW_TYPES = {16: ("pdf", "epub", "json", "md"), 24: ("pdf", "epub", "json", "md"),
+                 48: ("pdf", "epub", "md", "json", "csv", "txt", "cbz")}
+
+
+def previews() -> None:
+    """Settings › File types shows each style: the icons at 16, 24 and 48 px,
+    drawn at twice the size for sharp screens."""
+    base = ROOT / "assets" / "doc-icons"
+    rows = []
+    for style, _ in doc_icons.STYLES:
+        (base / style).mkdir(parents=True, exist_ok=True)
+        for n, exts in PREVIEW_TYPES.items():
+            for ext in exts:
+                label, color = DOCS[ext]
+                ls, units = doc_icons.layers(style, label, color, n)
+                path = base / style / f"{ext}-{n}.png"
+                doc_icons.render(ls, units, n * 2).save(path, optimize=True)
+                rel = f"doc-icons/{style}/{ext}-{n}.png"
+                rows.append(f'    ("{rel}", include_bytes!("../../../assets/{rel}")),')
+    out = ["// SPDX-License-Identifier: AGPL-3.0-or-later",
+           "// Generated by tools/make_icons.py: don't edit.",
+           "//! Settings › File types' previews of each document icon style.",
+           "",
+           "pub const DOC_ICON_PREVIEWS: &[(&str, &[u8])] = &["] + rows + ["];"]
+    (ROOT / "crates" / "kitab-ui" / "src" / "doc_icon_previews.rs").write_text("\n".join(out) + "\n", encoding="utf8")
 
 
 if __name__ == "__main__":

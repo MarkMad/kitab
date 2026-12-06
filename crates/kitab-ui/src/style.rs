@@ -65,6 +65,8 @@ pub struct Style {
     /// Arrows either side of the overflowing tab strip.
     pub tab_arrows: bool,
     pub menu_bar: bool,
+    /// Settings › File types › Icon style.
+    pub doc_icons: kitab_os::assoc::IconStyle,
     pub read_aloud: crate::settings::ReadAloud,
     /// Home's layout (Settings › Home).
     pub home_layout: crate::settings::HomeLayout,
@@ -231,6 +233,7 @@ impl Style {
             tab_count: s.tab_count,
             tab_arrows: s.tab_arrows,
             menu_bar: s.menu_bar,
+            doc_icons: s.doc_icons,
             read_aloud: s.read_aloud.clone(),
             home_layout: s.home_layout,
             cover_size: s.cover_size,
@@ -352,6 +355,7 @@ impl Style {
             tab_count: self.tab_count,
             tab_arrows: self.tab_arrows,
             menu_bar: self.menu_bar,
+            doc_icons: self.doc_icons,
             read_aloud: self.read_aloud.clone(),
             home_layout: self.home_layout,
             cover_size: self.cover_size,

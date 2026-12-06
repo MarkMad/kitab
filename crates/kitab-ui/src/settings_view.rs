@@ -12,7 +12,7 @@ use crate::tooltip::Tip;
 use gpui::{
     AnyElement, App, BoxShadow, ElementId, FocusHandle, FontWeight, InteractiveElement,
     IntoElement, KeyDownEvent, ParentElement, SharedString, StatefulInteractiveElement, Styled,
-    WeakEntity, Window, div, point, prelude::FluentBuilder, px, relative, svg,
+    WeakEntity, Window, div, img, point, prelude::FluentBuilder, px, relative, svg,
 };
 use kitab_theme::{Accent, AccentPreset, Appearance, Density, Theme, hue_swatch};
 
@@ -1538,6 +1538,42 @@ fn change(ws: &WeakEntity<Workspace>, f: impl Fn(&mut Style) + 'static) -> Click
     Box::new(move |_, cx| {
         let _ = ws.update(cx, |ws, cx| ws.change_style(&f, cx));
     })
+}
+
+/// A document icon style's icons in a row on the page colour (Settings ›
+/// File types › Icon style, DESIGN.md § Document icons): PDF, EPUB, JSON and
+/// Markdown at 16 or 24 px, or seven formats at 48.
+pub(crate) fn doc_icon_strip(
+    style: kitab_os::assoc::IconStyle,
+    size: u32,
+    st: &Style,
+) -> AnyElement {
+    let exts: &[&str] = if size >= 48 {
+        &["pdf", "epub", "md", "json", "csv", "txt", "cbz"]
+    } else {
+        &["pdf", "epub", "json", "md"]
+    };
+    let (gap, pad, radius) = match size {
+        48.. => (10.0, 10.0, 8.0),
+        24.. => (4.0, 4.0, 6.0),
+        _ => (2.0, 3.0, 5.0),
+    };
+    div()
+        .flex()
+        .flex_none()
+        .items_end()
+        .gap(px(gap))
+        .p(px(pad))
+        .rounded(px(radius))
+        .bg(st.c(|c| c.bg))
+        .children(exts.iter().map(|e| {
+            img(gpui::ImageSource::Resource(gpui::Resource::Embedded(
+                format!("doc-icons/{}/{e}-{size}.png", style.id()).into(),
+            )))
+            .size(px(size as f32))
+            .flex_none()
+        }))
+        .into_any_element()
 }
 
 fn group(title: &str, note: Option<&str>, content: impl IntoElement, st: &Style) -> AnyElement {

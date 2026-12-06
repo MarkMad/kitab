@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **File icon styles** (Settings › File types › File icons): pick how PDFs, books and the other files Kitab opens look in File Explorer or your file manager: Classic, Modern, Dark, Dark modern or Outline. A drop-down shows each style's icons, and the change applies at once to the file types Kitab is set up for. On Linux, Kitab puts the icons in your icon theme, so AppImage and tarball installs get document icons too. The Microsoft Store, Mac and Flatpak versions keep Classic: their icons are part of the package.
+- **The mouse wheel turns the page track** in the dock like a slider: up moves on a page a notch (a screen in Markdown), down goes back.
+
+### Changed
+- **Document icons say what the file is at every size.** The ribbon on Classic icons is in the format's colour instead of Kitab amber (the yellow didn't read as a PDF), and at 16 and 24 px each icon has its own simpler drawing with the format written as large as it fits (EPUB is EPB at 16 px).
+
 ## [1.14.0] - 2026-12-06
 
 Change any keyboard shortcut in Settings › Shortcuts.

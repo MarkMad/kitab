@@ -349,6 +349,32 @@ impl Workspace {
         .detach();
     }
 
+    /// File types › Icon style: remember it, and give the file types already
+    /// set up its icons (off the UI thread).
+    pub(crate) fn set_doc_icons(
+        &mut self,
+        style: kitab_os::assoc::IconStyle,
+        cx: &mut Context<Self>,
+    ) {
+        self.change_style(&move |s: &mut Style| s.doc_icons = style, cx);
+        cx.spawn(async move |this, cx| {
+            let r = cx
+                .background_spawn(async move { kitab_os::assoc::set_icon_style(style) })
+                .await;
+            if let Err(e) = r {
+                let _ = this.update(cx, |ws, cx| {
+                    ws.toast(
+                        format!("Couldn't change the file icons: {e}"),
+                        true,
+                        None,
+                        cx,
+                    )
+                });
+            }
+        })
+        .detach();
+    }
+
     /// File types › Set up (one row): register that format only, then show
     /// the system's default-apps page so the user can pick Kitab for it.
     pub(crate) fn set_up_type(&mut self, index: usize, cx: &mut Context<Self>) {

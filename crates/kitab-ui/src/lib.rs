@@ -7,6 +7,7 @@
 pub mod actions;
 pub mod autoscroll;
 pub mod cache;
+mod doc_icon_previews;
 pub mod edit_buffer;
 pub mod engine;
 pub mod i18n;
@@ -266,6 +267,8 @@ pub fn open_main_window(
     // Private reading (Settings › Reading): the window's library writes no
     // history while it's on.
     library::set_private(settings.private);
+    // Settings › File types › Icon style: what Set up gives file types.
+    kitab_os::assoc::use_icon_style(settings.doc_icons);
     let library: Arc<dyn Library> = Arc::new(library::Private(library));
     cx.set_global(Style::from_settings(theme, &settings));
     cx.set_global(shell::SettingsSink(save_settings));
