@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.14.0] - 2026-12-06
+
+Change any keyboard shortcut in Settings › Shortcuts.
+
 ### Added
 - **Change any shortcut in Settings › Shortcuts**: search the commands, pick one, then Add another key and press it, or Remove a key. A key another command already uses shows which one, with Swap or Cancel; Reset puts a command's default keys back, and All / Changed shows only what you've changed. Commands with no key yet can get one. Changes apply at once and are saved in keymap.json, which you can still edit by hand.
 
