@@ -923,6 +923,22 @@ fn reading(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
             st,
         ))
         .child(group(
+            "Darker text",
+            Some("For PDFs and XPS. Darkens the soft edges of letters so thin or light text reads crisper, much as Adobe's and Edge's PDF views draw it. Pictures on the page come out a little darker too. Off: pages exactly as the document draws them."),
+            well_row(
+                "Darker text",
+                "",
+                switch(
+                    "darker-text",
+                    st.darker_text,
+                    st,
+                    change(ws, |s: &mut Style| s.darker_text = !s.darker_text),
+                ),
+                st,
+            ),
+            st,
+        ))
+        .child(group(
             "Comics",
             Some("For manga and other comics read from right to left: the left arrow key goes to the next page, and two pages side by side start from the right."),
             well_row(

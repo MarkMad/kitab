@@ -268,7 +268,7 @@ pub struct Reader {
     /// The tab has closed: its document is handed back and never reopened.
     pub(crate) closing: bool,
     /// The page colour the cached pages were drawn in.
-    drawn_tint: Option<tint::Tint>,
+    drawn_look: tint::Look,
     /// Deep zoom's sharp tiles over pages too large to draw whole.
     tiles: tiles::Tiles,
     /// One page across, two, or two after a cover alone (Ctrl+6/7/8).
@@ -590,7 +590,7 @@ impl Reader {
             last_page: 0,
             save_scheduled: false,
             closing: false,
-            drawn_tint: None,
+            drawn_look: tint::Look::default(),
             tiles: Default::default(),
             spread: Spread::Single,
             spread_rtl: false,
@@ -1866,6 +1866,20 @@ impl Reader {
         )
     }
 
+    /// What is done to this document's rendered pages: its page colour, and
+    /// Settings › Reading › Darker text for PDFs and XPS (comics, DjVu and
+    /// pictures are pictures: they stay as drawn).
+    pub(crate) fn page_look(&self, cx: &gpui::App) -> tint::Look {
+        let text_pages = self
+            .info
+            .as_ref()
+            .is_some_and(|i| matches!(i.format, kitab_core::Format::Pdf | kitab_core::Format::Xps));
+        tint::Look {
+            tint: self.page_tint(cx),
+            darken: text_pages && self.md.is_none() && Style::get(cx).darker_text,
+        }
+    }
+
     /// The sheet's colour before its picture arrives: white, or what the
     /// page colour makes of white (no white flash in Dark or Soft grey).
     pub(crate) fn paper(&self, cx: &gpui::App) -> gpui::Hsla {
@@ -2329,7 +2343,7 @@ impl Reader {
             generation: self.generation,
         };
         let page = ix as u32;
-        let tint = self.page_tint(cx);
+        let look = self.page_look(cx);
         // Only the reading view's renders feed the preview timing.
         let (wanted, quick): (crate::engine::Wanted, Option<bool>) = match what {
             RenderFor::Page { quick } => {
@@ -2349,8 +2363,8 @@ impl Reader {
                 .background_spawn(async move {
                     let started = std::time::Instant::now();
                     let mut r = engine.render_when(doc, req, wanted);
-                    if let (Some(t), Ok(Some(bmp))) = (tint, r.as_mut()) {
-                        t.apply(&mut bmp.bgra);
+                    if let Ok(Some(bmp)) = r.as_mut() {
+                        look.apply(&mut bmp.bgra);
                     }
                     let took = started.elapsed().as_secs_f32() * 1000.0;
                     if trace {
@@ -3034,10 +3048,10 @@ impl Reader {
         let o = self.row_overhang(self.row_lead(self.current_page()));
         self.pan_x = self.pan_x.clamp(-o, o);
         self.note_seen_pages();
-        // Page colour or theme changed: the pages are drawn again in it.
-        let tint = self.page_tint(cx);
-        if tint != self.drawn_tint {
-            self.drawn_tint = tint;
+        // Page colour, Darker text or theme changed: the pages are drawn again.
+        let look = self.page_look(cx);
+        if look != self.drawn_look {
+            self.drawn_look = look;
             self.cache.clear();
             self.generation += 1;
             cx.notify();

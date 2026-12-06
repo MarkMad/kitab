@@ -10,6 +10,45 @@ use crate::settings::PageColour;
 /// Page colour › Soft grey: the paper white becomes.
 pub(crate) const SOFT_GREY: [u8; 3] = [0xDE, 0xDE, 0xDC];
 
+/// Settings › Reading › Darker text: how strongly the soft edges of letters
+/// are darkened. Each channel goes through `255 · (v / 255)^GAMMA`, so white
+/// paper and black ink stay as they are and the greys between (a letter's
+/// anti-aliased edge) darken, much as Adobe's and Edge's PDF views draw text.
+const DARKER_TEXT_GAMMA: f32 = 1.45;
+
+/// Everything done to a rendered page's pixels: Darker text, then the page
+/// colour. Compared each frame; a change draws the pages again.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(crate) struct Look {
+    pub tint: Option<Tint>,
+    pub darken: bool,
+}
+
+impl Look {
+    /// Apply to BGRA pixels in place, off the UI thread.
+    pub(crate) fn apply(self, bgra: &mut [u8]) {
+        if self.darken {
+            darken_text(bgra);
+        }
+        if let Some(t) = self.tint {
+            t.apply(bgra);
+        }
+    }
+}
+
+/// Darker text: the curve above, on the colour channels (alpha kept).
+pub(crate) fn darken_text(bgra: &mut [u8]) {
+    static CURVE: std::sync::LazyLock<[u8; 256]> = std::sync::LazyLock::new(|| {
+        std::array::from_fn(|v| ((v as f32 / 255.0).powf(DARKER_TEXT_GAMMA) * 255.0).round() as u8)
+    });
+    let curve = &*CURVE;
+    for p in bgra.as_chunks_mut::<4>().0 {
+        p[0] = curve[p[0] as usize];
+        p[1] = curve[p[1] as usize];
+        p[2] = curve[p[2] as usize];
+    }
+}
+
 /// How a rendered page is recoloured.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Tint {
@@ -90,6 +129,22 @@ mod tests {
         assert!(white[0] < 40 && black[0] > 200, "{white:?} {black:?}");
         let red = px(Tint::Dark, [220, 30, 30]);
         assert!(red[0] > red[1] + 100, "red stays red: {red:?}");
+    }
+
+    #[test]
+    fn darker_text_keeps_paper_and_ink_and_darkens_the_edges() {
+        let mut p = [255, 255, 255, 255, 0, 0, 0, 255, 160, 160, 160, 128];
+        darken_text(&mut p);
+        assert_eq!(&p[..8], &[255, 255, 255, 255, 0, 0, 0, 255]);
+        assert!(p[8] < 140 && p[8] == p[9] && p[9] == p[10], "{p:?}");
+        assert_eq!(p[11], 128, "alpha kept");
+    }
+
+    #[test]
+    fn a_plain_look_changes_nothing() {
+        let mut p = [10, 120, 200, 255];
+        Look::default().apply(&mut p);
+        assert_eq!(p, [10, 120, 200, 255]);
     }
 
     #[test]

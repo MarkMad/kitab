@@ -884,6 +884,8 @@ pub struct Settings {
     /// numbers, where it has them.
     pub page_labels: bool,
     pub page_colour: PageColour,
+    /// Settings › Reading › Darker text (PDF and XPS), off by default.
+    pub darker_text: bool,
     /// The main window's last place (none before the first close).
     pub window: Option<WindowPlace>,
 }
@@ -1005,6 +1007,7 @@ impl Default for Settings {
             next_book: true,
             page_labels: true,
             page_colour: PageColour::Original,
+            darker_text: false,
             window: None,
         }
     }
@@ -1107,6 +1110,8 @@ struct File {
     next_book: bool,
     page_labels: bool,
     page_colour: PageColour,
+    /// Newer than 1.12.0: an older Kitab ignores it.
+    darker_text: bool,
     window: Option<WindowPlace>,
 }
 
@@ -1250,6 +1255,7 @@ impl From<Settings> for File {
             next_book: s.next_book,
             page_labels: s.page_labels,
             page_colour: s.page_colour,
+            darker_text: s.darker_text,
             window: s.window,
         }
     }
@@ -1373,6 +1379,7 @@ impl Settings {
             next_book: f.next_book,
             page_labels: f.page_labels,
             page_colour: f.page_colour,
+            darker_text: f.darker_text,
             window: f.window,
         })
     }
@@ -1504,6 +1511,7 @@ mod tests {
             next_book: false,
             page_labels: false,
             page_colour: PageColour::Dark,
+            darker_text: true,
             window: Some(WindowPlace {
                 x: 40.0,
                 y: 30.0,

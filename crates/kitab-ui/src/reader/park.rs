@@ -113,7 +113,7 @@ impl Reader {
         }
         self.shrinking = true;
         let (engine, doc, generation) = (self.engine.clone(), self.doc, self.generation);
-        let tint = self.page_tint(cx);
+        let look = self.page_look(cx);
         cx.spawn(async move |this, cx| {
             let small = cx
                 .background_spawn(async move {
@@ -143,9 +143,7 @@ impl Reader {
                                 generation,
                             };
                             let mut bmp = engine.render(doc?, req).ok().flatten()?;
-                            if let Some(t) = tint {
-                                t.apply(&mut bmp.bgra);
-                            }
+                            look.apply(&mut bmp.bgra);
                             let bytes = bmp.byte_size();
                             let buffer = RgbaImage::from_raw(bmp.width, bmp.height, bmp.bgra)?;
                             Some((

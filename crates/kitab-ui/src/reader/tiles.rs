@@ -245,7 +245,7 @@ impl Reader {
             return;
         }
         let engine = self.engine.clone();
-        let tint = self.page_tint(cx);
+        let look = self.page_look(cx);
         let req = RenderRequest {
             page: key.page,
             scale,
@@ -257,9 +257,7 @@ impl Reader {
             let bmp = cx
                 .background_spawn(async move {
                     let mut bmp = engine.render(doc, req).ok().flatten()?;
-                    if let Some(t) = tint {
-                        t.apply(&mut bmp.bgra);
-                    }
+                    look.apply(&mut bmp.bgra);
                     Some(bmp)
                 })
                 .await;

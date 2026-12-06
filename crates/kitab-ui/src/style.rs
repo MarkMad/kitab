@@ -112,6 +112,7 @@ pub struct Style {
     pub next_book: bool,
     pub page_labels: bool,
     pub page_colour: crate::settings::PageColour,
+    pub darker_text: bool,
     /// The main window's last place, saved with the settings.
     pub window: Option<crate::settings::WindowPlace>,
 }
@@ -264,6 +265,7 @@ impl Style {
             next_book: s.next_book,
             page_labels: s.page_labels,
             page_colour: s.page_colour,
+            darker_text: s.darker_text,
             window: s.window,
         };
         style.resolve_accent();
@@ -384,6 +386,7 @@ impl Style {
             next_book: self.next_book,
             page_labels: self.page_labels,
             page_colour: self.page_colour,
+            darker_text: self.darker_text,
             window: self.window,
         }
     }

@@ -199,6 +199,11 @@ const INDEX: &[(Section, &str, &str)] = &[
     ),
     (
         Section::Reading,
+        "Darker text",
+        "darker bolder text blurry sharp crisp thin light faint letters contrast pdf xps adobe edge",
+    ),
+    (
+        Section::Reading,
         "Focus mode",
         "minimal distraction free hide tabs sidebar dock navigator full screen fullscreen taskbar whole screen",
     ),

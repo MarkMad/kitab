@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Darker text** (Settings › Reading, off by default): darkens the soft edges of letters in PDFs and XPS so thin or light text reads crisper, much as Adobe's and Edge's PDF views draw it. Paper stays white; pictures on the page come out a little darker. Comics, DjVu and pictures are left as they are.
+
+### Fixed
+- **Pages are drawn pixel for pixel at every zoom**: at some zoom levels (105 %, for one) a page was stretched by one pixel to fit its box, which softened it slightly. It now lands exactly as rendered.
+
 ## [1.12.0] - 2026-12-06
 
 Custom zoom, shortcuts for Copy file path and Show in folder, and a Focus mode that fills the whole screen.
