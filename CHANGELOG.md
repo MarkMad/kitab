@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.13.0] - 2026-12-06
+
+A Darker text setting for PDFs, and sharper pages at zooms such as 105 %.
+
 ### Added
 - **Darker text** (Settings › Reading, off by default): darkens the soft edges of letters in PDFs and XPS so thin or light text reads crisper, much as Adobe's and Edge's PDF views draw it. Paper stays white; pictures on the page come out a little darker. Comics, DjVu and pictures are left as they are.
 
