@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.15.0] - 2026-12-06
+
+File icon styles: seven looks for the files Kitab opens, and the mouse wheel turns the dock's page track.
+
 ### Added
 - **File icon styles** (Settings › File types › File icons): pick how PDFs, books and the other files Kitab opens look in File Explorer or your file manager: Classic, Modern, Dark, Dark modern or Outline, all shaped like a page, or Tile (a rounded square with the label, like an app icon) and Glyph (the square with a symbol for the kind of file: a book, braces, a table). A drop-down shows each style's icons, and the change applies at once to the file types Kitab is set up for. On Linux, Kitab puts the icons in your icon theme, so AppImage and tarball installs get document icons too. The Microsoft Store, Mac and Flatpak versions keep Classic: their icons are part of the package.
 - **The mouse wheel turns the page track** in the dock like a slider: up moves on a page a notch (a screen in Markdown), down goes back.
