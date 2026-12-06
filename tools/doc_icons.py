@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Document icon styles (DESIGN.md § Document icons), used by make_icons.py.
 
-Five styles, each for every format Kitab opens: Classic (paper page, coloured
-band, ribbon in the format's colour), Modern (the page in the format's colour,
-a soft gradient), Dark (a charcoal page, the label in the format's colour),
-Dark modern (Modern in a deep shade of the colour) and Outline (a white page
-drawn in the colour, the label on a chip).
+Seven styles, each for every format Kitab opens. Five are a page: Classic
+(paper page, coloured band, ribbon in the format's colour), Modern (the page in
+the format's colour, a soft gradient), Dark (a charcoal page, the label in the
+format's colour), Dark modern (Modern in a deep shade of the colour) and
+Outline (a white page drawn in the colour, the label on a chip). Two are not:
+Tile (a rounded square in the colour, the label on it, like an app icon) and
+Glyph (the same square with a symbol for the kind of file: a book for ebooks,
+braces for JSON, a table for CSV; the label under it at 64 px and up).
 
 An icon is a list of layers, each an SVG element with PAINT where its fill or
 stroke goes, and a paint: a colour, or a linear gradient. The same layers give
@@ -31,6 +34,8 @@ STYLES = [
     ("dark", "Dark"),
     ("dark-modern", "Dark modern"),
     ("outline", "Outline"),
+    ("tile", "Tile"),
+    ("glyph", "Glyph"),
 ]
 
 SHORT3 = {"EPUB": "EPB", "ADOC": "ADC", "JSON": "JSN", "JSONL": "JSL", "TOML": "TML", "PROP": "PRP",
@@ -68,6 +73,42 @@ def mix(hex_: str, t: float, to: str) -> str:
 
 PAGE = "M14 4H40L54 18V56Q54 60 50 60H14Q10 60 10 56V8Q10 4 14 4Z"
 FOLD = "M40 4V14Q40 18 44 18H54Z"
+
+
+# Glyph style: the symbol for each label, drawn as strokes on a 24-unit grid.
+GLYPH_OF = {"PDF": "page", "XPS": "page", "DJVU": "page", "EPUB": "book", "MOBI": "book", "FB2": "book",
+            "MD": "hash", "MDX": "hash", "ADOC": "hash", "JSON": "braces", "JSONL": "braces", "GEO": "pin",
+            "CSV": "table", "TSV": "table", "TXT": "lines", "LOG": "lines", "URL": "link", "IGN": "slash",
+            "SUB": "cc", "CBZ": "bubble", "CBR": "bubble", "CB7": "bubble"}  # the rest: settings sliders
+GLYPHS = {
+    "page": "M6.5 3H14L18.5 7.5V21H6.5Z M14 3V7.5H18.5 M9 12H15 M9 15.5H15",
+    "book": "M4 5.5C4 4.7 4.7 4 5.5 4H11V20H5.5C4.7 20 4 19.3 4 18.5Z "
+            "M20 5.5C20 4.7 19.3 4 18.5 4H13V20H18.5C19.3 20 20 19.3 20 18.5Z",
+    "hash": "M9.5 4L7.5 20 M16.5 4L14.5 20 M5 9H20 M4 15H19",
+    "braces": "M9 4C7 4 6.5 5 6.5 7V9C6.5 10.5 5.5 11.5 4 12C5.5 12.5 6.5 13.5 6.5 15V17C6.5 19 7 20 9 20 "
+              "M15 4C17 4 17.5 5 17.5 7V9C17.5 10.5 18.5 11.5 20 12C18.5 12.5 17.5 13.5 17.5 15V17C17.5 19 17 20 15 20",
+    "pin": "M12 21C12 21 6 15.5 6 10A6 6 0 0 1 18 10C18 15.5 12 21 12 21Z M12 8A2 2 0 1 0 12 12A2 2 0 1 0 12 8Z",
+    "table": "M4 5H20V19H4Z M4 10H20 M4 14.5H20 M10 5V19",
+    "lines": "M5 6H19 M5 10H19 M5 14H15 M5 18H17",
+    "sliders": "M4 7H13 M17 7H20 M4 17H7 M11 17H20 M15 5V9 M9 15V19",
+    "link": "M10 14A4 4 0 0 0 15.7 14L18.7 11A4 4 0 0 0 13 5.3L12 6.3 "
+            "M14 10A4 4 0 0 0 8.3 10L5.3 13A4 4 0 0 0 11 18.7L12 17.7",
+    "slash": "M12 3.5A8.5 8.5 0 1 0 12 20.5A8.5 8.5 0 1 0 12 3.5Z M6 6L18 18",
+    "cc": "M3 6H21V18H3Z M10.5 10.5A2 2 0 1 0 10.5 13.5 M16.5 10.5A2 2 0 1 0 16.5 13.5",
+    "bubble": "M4 6.5C4 5.1 5.1 4 6.5 4H17.5C18.9 4 20 5.1 20 6.5V13.5C20 14.9 18.9 16 17.5 16H10L6 20V16"
+              "C4.9 16 4 15 4 13.5Z",
+}
+
+
+def glyph(label: str, x: float, y: float, size: float, width: float) -> str:
+    sc = size / 24
+    return (f'<path transform="translate({x} {y}) scale({sc:.4f})" d="{GLYPHS[GLYPH_OF.get(label, "sliders")]}" '
+            f'fill="none" stroke="PAINT" stroke-width="{width / sc:.3f}" stroke-linecap="round" '
+            f'stroke-linejoin="round"/>')
+
+
+def tile_paint(c: str, x: float, y: float, w: float, h: float) -> Lin:
+    return Lin(x, y, x + 0.7 * w, y + h, [(0, mix(c, 0.25, "w"), 1), (1, mix(c, 0.2, "k"), 1)])
 
 
 def text(label: str, x: float, y: float, size: float, squeeze: float = 1.0) -> str:
@@ -125,6 +166,16 @@ def large(style: str, label: str, c: str, mid: bool) -> list:
             (rect(13, 35, 38, 19, 3.5), c),
             (text(label, 32, 44.5 + ls * 0.36, ls), "#FFFFFF"),
         ]
+    if style in ("tile", "glyph"):
+        sq = rect(6, 6, 52, 52, 14)
+        base = [(sq, tile_paint(c, 6, 6, 52, 52)), (sq, Lin(0, 6, 0, 58, [(0, "#FFFFFF", 0.18), (0.5, "#FFFFFF", 0)]))]
+        if style == "tile":
+            ts = (17 if len(label) <= 3 else 13.5 if len(label) == 4 else 11) * (1.15 if mid else 1)
+            return base + [(text(label, 32, 32 + ts * 0.36, ts), "#FFFFFF")]
+        if mid:
+            return base + [(glyph(label, 14, 14, 36, 2.6), "#FFFFFF")]
+        return base + [(glyph(label, 18, 11, 28, 2.6), "#FFFFFF"),
+                       (text(label, 32, 51.5, 8.5), ("#FFFFFF", 0.9))]
     raise ValueError(style)
 
 
@@ -168,6 +219,16 @@ def small(style: str, label: str, c: str, px: int) -> list:
     if style == "outline":
         return [(fill(page), c), (fill(inner), "#FFFFFF"), (fill(fold), mix(c, 0.8, "w")), (band, c),
                 (text(lab, cx, ty, fsz, sq), "#FFFFFF")]
+    rrect = lambda x, y, w, h, r: f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{r}" fill="PAINT"/>'
+    if style == "tile":
+        y, h, r = (1, 14, 3) if s16 else (2, 20, 4.5)
+        size = (7.4 if len(lab) <= 2 else 6.4) if s16 else (9 if len(lab) <= 3 else 7.6)
+        return [(rrect(0, y, px, h, r), tile_paint(c, 0, y, px, h)),
+                (text(lab, px / 2, px / 2 + size * 0.36, size, sq), "#FFFFFF")]
+    if style == "glyph":
+        g = 12 if s16 else 17
+        return [(rrect(0, 0, px, px, 3.5 if s16 else 5), tile_paint(c, 0, 0, px, px)),
+                (glyph(label, (px - g) / 2, (px - g) / 2, g, 1.5 if s16 else 1.8), "#FFFFFF")]
     raise ValueError(style)
 
 

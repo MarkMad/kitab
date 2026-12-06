@@ -2,7 +2,7 @@
 """Kitab's app icon and document icons, for every platform, from one script.
 
 The app icon is concept F ("Ribbon"): a dark bookmark ribbon on an amber tile.
-Document icons come in five styles (tools/doc_icons.py; DESIGN.md § Document
+Document icons come in seven styles (tools/doc_icons.py; DESIGN.md § Document
 icons): Classic is the one packages install, and Settings › File types can
 switch to another where Kitab sets up its own file types (Windows outside the
 Store, Linux outside Flatpak). Shapes and text are SVG drawn by MuPDF

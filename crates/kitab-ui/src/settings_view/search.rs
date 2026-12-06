@@ -246,7 +246,7 @@ const INDEX: &[(Section, &str, &str)] = &[
     (
         Section::FileTypes,
         "File icons",
-        "icon style document icons modern dark outline classic file manager explorer finder",
+        "icon style document icons modern dark outline classic tile glyph symbol file manager explorer finder",
     ),
     (Section::FileTypes, "Thumbnails", "explorer preview icons"),
     (

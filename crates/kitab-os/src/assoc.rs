@@ -28,15 +28,19 @@ pub enum IconStyle {
     Dark,
     DarkModern,
     Outline,
+    Tile,
+    Glyph,
 }
 
 impl IconStyle {
-    pub const ALL: [IconStyle; 5] = [
+    pub const ALL: [IconStyle; 7] = [
         IconStyle::Classic,
         IconStyle::Modern,
         IconStyle::Dark,
         IconStyle::DarkModern,
         IconStyle::Outline,
+        IconStyle::Tile,
+        IconStyle::Glyph,
     ];
 
     /// Its id in settings and in tools/doc_icons.py.
@@ -47,6 +51,8 @@ impl IconStyle {
             IconStyle::Dark => "dark",
             IconStyle::DarkModern => "dark-modern",
             IconStyle::Outline => "outline",
+            IconStyle::Tile => "tile",
+            IconStyle::Glyph => "glyph",
         }
     }
 
@@ -61,6 +67,8 @@ impl IconStyle {
             IconStyle::Dark => "Dark",
             IconStyle::DarkModern => "Dark modern",
             IconStyle::Outline => "Outline",
+            IconStyle::Tile => "Tile",
+            IconStyle::Glyph => "Glyph",
         }
     }
 
