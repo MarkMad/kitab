@@ -382,6 +382,12 @@ pub struct Reader {
     as_text: Option<f32>,
     /// Ctrl+wheel's movement not yet a whole text-size step (data files).
     text_zoom_acc: f32,
+    /// A touchpad's movement over the page track not yet a whole step.
+    track_wheel_acc: f32,
+    /// Where the last turn of the wheel over the page track sent it, and
+    /// when: the next turn goes on from there, not from the page still on
+    /// its way into view.
+    track_wheel_to: Option<(usize, std::time::Instant)>,
     /// A book's layout (EPUB, MOBI, FB2, TXT); `None` for files with pages.
     book: Option<book::BookState>,
     /// Drawing and markup on the pages.
@@ -543,6 +549,8 @@ const GLIDE_TIME: f32 = 0.07;
 /// How far one line of a mouse wheel scrolls the pages, in pixels: a notch
 /// is usually three lines, so about 100 px, as a web browser scrolls.
 const WHEEL_LINE: f32 = 33.0;
+/// A touchpad's movement over the page track that makes one step.
+const TRACK_WHEEL_STEP: f32 = 50.0;
 
 /// What a page render is for: the reading view (a quick preview or the sharp
 /// page) or a thumbnail in the Pages pane, with its own test for whether it
@@ -648,6 +656,8 @@ impl Reader {
             md: None,
             as_text: None,
             text_zoom_acc: 0.0,
+            track_wheel_acc: 0.0,
+            track_wheel_to: None,
             book: None,
             markup: markup::MarkupState::default(),
             form: form::FormState::default(),
@@ -2000,6 +2010,51 @@ impl Reader {
     }
 
     /// Scrubber: go to the page under window x `x`.
+    /// The wheel over the page track: it turns the track like a slider, up
+    /// (or right) moving on, a page a notch (a screen in Markdown, like its
+    /// steppers). Not the way the page scrolls: the track is a dial, not
+    /// the page. A touchpad's fine steps add up to one; a tilting wheel or
+    /// Shift+wheel counts too.
+    fn wheel_track(&mut self, e: &ScrollWheelEvent, cx: &mut Context<Self>) {
+        let steps = match e.delta {
+            gpui::ScrollDelta::Lines(l) => {
+                self.track_wheel_acc = 0.0;
+                let y = if l.y.abs() >= l.x.abs() { l.y } else { l.x };
+                y.signum() as i32 * i32::from(y != 0.0)
+            }
+            gpui::ScrollDelta::Pixels(p) => {
+                let (x, y) = (f32::from(p.x), f32::from(p.y));
+                self.track_wheel_acc += if y.abs() >= x.abs() { y } else { x };
+                let n = (self.track_wheel_acc / TRACK_WHEEL_STEP).trunc();
+                self.track_wheel_acc -= n * TRACK_WHEEL_STEP;
+                n as i32
+            }
+        };
+        for _ in 0..steps.unsigned_abs() {
+            if self.md.is_some() {
+                let screen = self.viewport.1 * 0.9;
+                self.glide_by(if steps > 0 { screen } else { -screen }, cx);
+            } else {
+                let base = match self.track_wheel_to {
+                    Some((p, at)) if at.elapsed() < Duration::from_millis(700) => p,
+                    _ => self.current_page(),
+                };
+                // Side by side, a pair at a time (as Next page goes).
+                let lead = self.row_lead(base);
+                let last = self.page_count().saturating_sub(1);
+                let to = if steps > 0 {
+                    (self.row_partner(lead).unwrap_or(lead) + 1).min(last)
+                } else {
+                    self.row_lead(lead.saturating_sub(1))
+                };
+                self.track_wheel_to = Some((to, std::time::Instant::now()));
+                if to != base {
+                    self.go_to_page(to, cx);
+                }
+            }
+        }
+    }
+
     fn seek_x(&mut self, x: Pixels, cx: &mut Context<Self>) {
         let Some(b) = self.track.get() else { return };
         let w = f32::from(b.size.width).max(1.0);
@@ -3969,6 +4024,12 @@ impl Reader {
             .flex()
             .items_center()
             .cursor_pointer()
+            // The wheel moves the knob too (it took nothing before: the dock
+            // keeps the wheel from the page under it).
+            .on_scroll_wheel(cx.listener(|r, e: &ScrollWheelEvent, _, cx| {
+                r.wheel_track(e, cx);
+                cx.stop_propagation();
+            }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|r, e: &MouseDownEvent, _, cx| {
