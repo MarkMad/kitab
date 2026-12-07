@@ -9,14 +9,22 @@
 //! the struct) parses to `None` and the caller falls back to a safe default.
 //! `debug_format_is_understood` in the tests fails loudly if that happens.
 //!
-//! Only functions that cannot throw (no `fz_try` needed) are called here: a
+//! Only functions that cannot throw (no `fz_try` needed), or mupdf-sys's
+//! `mupdf_*` wrappers that catch and return the error, are called here: a
 //! MuPDF exception would `longjmp` across Rust frames.
 
 #![allow(unsafe_code)]
 
-use mupdf::{Context, Document};
+use std::ffi::CStr;
+use std::ptr::null_mut;
+
+use mupdf::document::Location;
+use mupdf::link::LinkDestination;
+use mupdf::{Context, Document, Outline};
 use mupdf_sys::{
-    fz_context, fz_document, fz_has_permission, fz_permission, fz_shrink_store, pdf_specifics,
+    fz_context, fz_count_chapter_pages, fz_count_chapters, fz_document, fz_drop_outline,
+    fz_has_permission, fz_is_external_link, fz_outline, fz_permission, fz_shrink_store,
+    mupdf_drop_error, mupdf_error_t, mupdf_load_outline, mupdf_resolve_link_dest, pdf_specifics,
     pdf_was_repaired,
 };
 
@@ -94,6 +102,148 @@ pub(crate) fn shrink_store(percent: u32) -> bool {
     // store's own lock, drops unreferenced items and never throws.
     unsafe { fz_shrink_store(ctx, percent.min(100)) };
     true
+}
+
+/// How many pages each chapter of a document has, in order. Only EPUB has
+/// more than one chapter. `None` if the pointers could not be read.
+///
+/// Call it only straight after the page count was taken at the document's
+/// current layout. Counting lays every chapter out and MuPDF keeps each
+/// chapter's count, so these calls just read the counts back: they lay
+/// nothing out and allocate nothing, so they can't throw. (The `mupdf`
+/// crate's own link code calls `fz_page_number_from_location`, which rests on
+/// the same.)
+pub(crate) fn chapter_pages(doc: &Document) -> Option<Vec<u32>> {
+    let ctx = context_ptr()?;
+    let raw = document_ptr(doc)?;
+    // SAFETY: `ctx` is this thread's live context and `raw` the live document
+    // borrowed through `doc`; after the count, neither call throws (above).
+    let chapters = unsafe { fz_count_chapters(ctx, raw) };
+    let mut pages = Vec::with_capacity(usize::try_from(chapters).ok()?);
+    for chapter in 0..chapters {
+        // SAFETY: as above.
+        let n = unsafe { fz_count_chapter_pages(ctx, raw, chapter) };
+        pages.push(u32::try_from(n).ok()?);
+    }
+    Some(pages)
+}
+
+/// The document's outline, with each entry's page number from `page_of`
+/// (chapter, page in the chapter). `Document::outlines` asks MuPDF for each
+/// entry's page number instead, which walks every chapter before it, and
+/// MuPDF finds each chapter by walking its chapter list from the start: on an
+/// EPUB of 7,500 chapters that took hours.
+///
+/// Keeps the first `budget` entries (depth first) down to `max_depth` levels
+/// below the top. `None` if the pointers could not be read or MuPDF could not
+/// load the outline.
+pub(crate) fn outline(
+    doc: &Document,
+    page_of: &dyn Fn(u32, u32) -> Option<u32>,
+    budget: usize,
+    max_depth: usize,
+) -> Option<Vec<Outline>> {
+    let ctx = context_ptr()?;
+    let raw = document_ptr(doc)?;
+    let mut err: *mut mupdf_error_t = null_mut();
+    // SAFETY: as in `chapter_pages`; the wrapper catches and reports through `err`.
+    let head = unsafe { mupdf_load_outline(ctx, raw, &raw mut err) };
+    if !err.is_null() {
+        // SAFETY: dropping what the wrapper made.
+        unsafe { mupdf_drop_error(err) };
+        return None;
+    }
+    let walk = OutlineWalk {
+        ctx,
+        doc: raw,
+        page_of,
+        max_depth,
+    };
+    let mut budget = budget;
+    // SAFETY: `head` is null or the outline MuPDF just handed us, which we own
+    // until `fz_drop_outline` (which only frees, and never throws).
+    unsafe {
+        let items = walk.items(head, 0, &mut budget);
+        fz_drop_outline(ctx, head);
+        Some(items)
+    }
+}
+
+struct OutlineWalk<'a> {
+    ctx: *mut fz_context,
+    doc: *mut fz_document,
+    page_of: &'a dyn Fn(u32, u32) -> Option<u32>,
+    max_depth: usize,
+}
+
+impl OutlineWalk<'_> {
+    /// The entries from `node` on, and their children.
+    ///
+    /// # Safety
+    /// `node` is null or a live outline node from `mupdf_load_outline` on `self.doc`.
+    unsafe fn items(
+        &self,
+        mut node: *mut fz_outline,
+        depth: usize,
+        budget: &mut usize,
+    ) -> Vec<Outline> {
+        let mut out = Vec::new();
+        while !node.is_null() && *budget > 0 {
+            *budget -= 1;
+            // SAFETY: `node` is live (the caller's promise, then MuPDF's `next`
+            // and `down` links); its strings are null or NUL-terminated.
+            unsafe {
+                let text = |p: *mut std::ffi::c_char| {
+                    (!p.is_null()).then(|| CStr::from_ptr(p).to_string_lossy().into_owned())
+                };
+                let uri = (*node).uri;
+                let dest = if uri.is_null() { None } else { self.dest(uri) };
+                let down = (*node).down;
+                let down = if depth < self.max_depth && !down.is_null() {
+                    self.items(down, depth + 1, budget)
+                } else {
+                    Vec::new()
+                };
+                out.push(Outline {
+                    title: text((*node).title).unwrap_or_default(),
+                    uri: text(uri),
+                    dest,
+                    down,
+                });
+                node = (*node).next;
+            }
+        }
+        out
+    }
+
+    /// Where an entry's link goes inside the document, if it does.
+    ///
+    /// # Safety
+    /// `uri` is a live NUL-terminated string.
+    unsafe fn dest(&self, uri: *const std::ffi::c_char) -> Option<LinkDestination> {
+        // SAFETY: a string test; it never throws.
+        if unsafe { fz_is_external_link(self.ctx, uri) } != 0 {
+            return None;
+        }
+        let mut err: *mut mupdf_error_t = null_mut();
+        // SAFETY: the wrapper catches and reports through `err`.
+        let d = unsafe { mupdf_resolve_link_dest(self.ctx, self.doc, uri, &raw mut err) };
+        if !err.is_null() {
+            // SAFETY: dropping what the wrapper made.
+            unsafe { mupdf_drop_error(err) };
+            return None;
+        }
+        let chapter = u32::try_from(d.loc.chapter).ok()?;
+        let page_in_chapter = u32::try_from(d.loc.page).ok()?;
+        Some(LinkDestination {
+            loc: Location {
+                chapter,
+                page_in_chapter,
+                page_number: (self.page_of)(chapter, page_in_chapter)?,
+            },
+            kind: d.into(),
+        })
+    }
 }
 
 /// A character's Unicode script (`UCDN_SCRIPT_*`), from MuPDF's own table.

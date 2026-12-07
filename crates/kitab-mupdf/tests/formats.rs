@@ -176,6 +176,158 @@ fn the_large_book_opens_within_budget() {
     engine().close(id);
 }
 
+/// A ZIP of `entries`, stored (no compression), as EPUB readers accept it.
+fn stored_zip(entries: &[(String, Vec<u8>)]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut central = Vec::new();
+    for (name, data) in entries {
+        let mut crc = flate2::Crc::new();
+        crc.update(data);
+        let crc = crc.sum();
+        let size = u32::try_from(data.len()).unwrap();
+        let name_len = u16::try_from(name.len()).unwrap();
+        let offset = u32::try_from(out.len()).unwrap();
+        // Version 2.0, no flags, stored, 1980-01-01 00:00.
+        let fields = |v: &mut Vec<u8>| {
+            for x in [20u16, 0, 0, 0, 0x21] {
+                v.extend(x.to_le_bytes());
+            }
+            for x in [crc, size, size] {
+                v.extend(x.to_le_bytes());
+            }
+            v.extend(name_len.to_le_bytes());
+            v.extend(0u16.to_le_bytes()); // extra
+        };
+        out.extend(0x0403_4b50u32.to_le_bytes());
+        fields(&mut out);
+        out.extend(name.as_bytes());
+        out.extend(data);
+        central.extend(0x0201_4b50u32.to_le_bytes());
+        central.extend(20u16.to_le_bytes()); // made by
+        fields(&mut central);
+        for x in [0u16, 0, 0] {
+            central.extend(x.to_le_bytes()); // comment, disk, internal attributes
+        }
+        central.extend(0u32.to_le_bytes()); // external attributes
+        central.extend(offset.to_le_bytes());
+        central.extend(name.as_bytes());
+    }
+    let count = u16::try_from(entries.len()).unwrap();
+    let central_at = u32::try_from(out.len()).unwrap();
+    let central_len = u32::try_from(central.len()).unwrap();
+    out.extend(central);
+    out.extend(0x0605_4b50u32.to_le_bytes());
+    for x in [0u16, 0, count, count] {
+        out.extend(x.to_le_bytes());
+    }
+    out.extend(central_len.to_le_bytes());
+    out.extend(central_at.to_le_bytes());
+    out.extend(0u16.to_le_bytes());
+    out
+}
+
+/// An EPUB 3 of `chapters` one-page chapters, except that every `long`-th
+/// (from the first) runs over several pages, with a contents entry for each.
+fn many_chapter_epub(chapters: usize, long: usize) -> Vec<u8> {
+    let page = |body: &str| {
+        format!(
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<html xmlns=\"http://www.w3.org/1999/xhtml\" \
+             xmlns:epub=\"http://www.idpf.org/2007/ops\"><head><title>t</title></head><body>{body}</body></html>"
+        )
+    };
+    let mut entries = vec![
+        ("mimetype".to_string(), b"application/epub+zip".to_vec()),
+        (
+            "META-INF/container.xml".to_string(),
+            br#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#.to_vec(),
+        ),
+    ];
+    let (mut manifest, mut spine, mut toc) = (String::new(), String::new(), String::new());
+    for i in 0..chapters {
+        manifest.push_str(&format!(
+            "<item id=\"c{i}\" href=\"c{i}.xhtml\" media-type=\"application/xhtml+xml\"/>"
+        ));
+        spine.push_str(&format!("<itemref idref=\"c{i}\"/>"));
+        toc.push_str(&format!("<li><a href=\"c{i}.xhtml\">Chapter {i}</a></li>"));
+        let body = if i % long == 0 {
+            format!(
+                "<h1>Chapter {i}</h1>{}",
+                "<p>A long chapter's paragraph.</p>".repeat(200)
+            )
+        } else {
+            format!("<p>Chapter {i}</p>")
+        };
+        entries.push((format!("OEBPS/c{i}.xhtml"), page(&body).into_bytes()));
+    }
+    entries.push((
+        "OEBPS/nav.xhtml".to_string(),
+        page(&format!("<nav epub:type=\"toc\"><ol>{toc}</ol></nav>")).into_bytes(),
+    ));
+    entries.push((
+        "OEBPS/content.opf".to_string(),
+        format!(
+            "<?xml version=\"1.0\"?><package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\" \
+             unique-identifier=\"id\"><metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\">\
+             <dc:identifier id=\"id\">kitab-many-chapters</dc:identifier><dc:title>Many chapters</dc:title>\
+             <dc:language>en</dc:language><meta property=\"dcterms:modified\">2026-01-01T00:00:00Z</meta>\
+             </metadata><manifest><item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" \
+             properties=\"nav\"/>{manifest}</manifest><spine>{spine}</spine></package>"
+        )
+        .into_bytes(),
+    ));
+    stored_zip(&entries)
+}
+
+#[test]
+fn a_book_of_thousands_of_chapters_opens_promptly() {
+    // MuPDF finds an EPUB's page n by counting the pages of every chapter
+    // before it, walking its chapter list from the start for each. Measuring
+    // every page and placing every contents entry that way made a web novel
+    // of 7,500 chapters open in hours.
+    const CHAPTERS: usize = 4000;
+    const LONG: usize = 97;
+    let dir = std::env::temp_dir().join(format!("kitab-many-chapters-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("many.epub");
+    std::fs::write(&path, many_chapter_epub(CHAPTERS, LONG)).unwrap();
+
+    let start = Instant::now();
+    let (id, info) = engine().open(&path, None).unwrap();
+    let took = start.elapsed();
+    eprintln!(
+        "{CHAPTERS} chapters: {} pages, opened in {took:?}",
+        info.page_count
+    );
+    engine().close(id);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // Each contents entry is on the page its chapter starts on: one page
+    // after a one-page chapter, further after a long one.
+    let pages: Vec<u32> = info.outline.iter().map(|e| e.page.unwrap()).collect();
+    assert_eq!(pages.len(), CHAPTERS);
+    assert_eq!(pages[0], 0);
+    for i in 1..CHAPTERS {
+        if (i - 1) % LONG == 0 {
+            assert!(pages[i] > pages[i - 1] + 1, "chapter {}: {pages:?}", i - 1);
+        } else {
+            assert_eq!(pages[i], pages[i - 1] + 1, "chapter {}", i - 1);
+        }
+    }
+    // The last chapter is one page, and it's the book's last.
+    assert_eq!(pages[CHAPTERS - 1] + 1, info.page_count);
+    // Every page is the size the book was laid out at.
+    assert_eq!(info.page_sizes.len(), info.page_count as usize);
+    for s in &info.page_sizes {
+        assert!(
+            (s.w - REFLOW_W).abs() < 0.5 && (s.h - REFLOW_H).abs() < 0.5,
+            "{s:?}"
+        );
+    }
+
+    let budget = if cfg!(debug_assertions) { 15 } else { 5 };
+    assert!(took < Duration::from_secs(budget), "{took:?}");
+}
+
 #[test]
 fn image_files_and_markdown_are_not_engine_documents() {
     let dir = std::env::temp_dir().join(format!("kitab-formats-{}", std::process::id()));
