@@ -16,30 +16,8 @@ pub const USER_PREFIX: &str = "user:";
 const MAX_FILES: usize = 64;
 const MAX_BYTES: u64 = 256 * 1024;
 
-/// Put in the themes folder when it is made: a theme to copy from. Saved as
-/// `.txt`, so it isn't a theme itself until copied to a `.json` name.
-pub const SAMPLE: &str = r##"{
-  "name": "My theme",
-  "appearance": "dark",
-  "base": "nord",
-  "colors": {
-    "accent": "#E0A86B",
-    "bg": "#2B2A33"
-  }
-}
-
-Copy this file to a name of your own ending in .json (letters, digits, - and _),
-change it, then press Reload in Settings > Appearance.
-
-"appearance" is "dark" or "light". "base" is the built-in theme any colour you
-leave out comes from: dark, gray, light, paper, sand, linen, nord, noctua,
-vampire or ink. Without it, Dark or Light.
-
-Colours: bg, panel, desk, raised, hover, line, text, read, muted, faint, ring,
-accent, highlight, ok, warn, bad, scrim. Write "#RRGGBB", "#RGB",
-"#RRGGBBAA" or "rgba(r,g,b,a)". What each one colours:
-https://github.com/t21dev/kitab/blob/main/docs/THEMES.md
-"##;
+/// Put in the themes folder when it is made: a theme to copy from.
+pub use kitab_theme::USER_THEME_SAMPLE as SAMPLE;
 
 /// The themes folder: `themes` in Kitab's data folder.
 pub fn dir() -> Option<PathBuf> {
@@ -154,7 +132,7 @@ mod tests {
         let write = |n: &str, s: &str| std::fs::write(dir.join(n), s).unwrap();
         write(
             "ocean.json",
-            r##"{"name": "Ocean", "appearance": "dark", "colors": {"accent": "#3af"}}"##,
+            r#"{"name": "Ocean", "appearance": "dark", "base": "nord"}"#,
         );
         write("bom.json", "\u{feff}{\"appearance\": \"light\"}");
         write("broken.json", "{");

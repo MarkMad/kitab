@@ -18,7 +18,7 @@ pub use code::{CodePalette, CodeTheme};
 pub use color::{Rgba, accent_for_contrast, contrast_ratio};
 pub use density::{Density, DensityMetrics};
 pub use theme::{
-    Appearance, BUILTIN_IDS, Colors, Depth, Shadow, Theme, ThemeError, builtin, builtin_all,
-    user_theme,
+    Appearance, BUILTIN_IDS, Colors, Depth, Shadow, Theme, ThemeError, USER_THEME_SAMPLE, builtin,
+    builtin_all, user_theme,
 };
 pub use thumb::{ThumbPalette, thumb_palette};

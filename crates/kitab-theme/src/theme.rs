@@ -279,6 +279,31 @@ impl Theme {
     }
 }
 
+/// Put in the themes folder when it is made: a theme to copy from. Saved as
+/// `.txt`, so it isn't a theme itself until copied to a `.json` name.
+pub const USER_THEME_SAMPLE: &str = r##"{
+  "name": "My theme",
+  "appearance": "dark",
+  "base": "nord",
+  "colors": {
+    "accent": "#E0A86B",
+    "bg": "#2B2A33"
+  }
+}
+
+Copy this file to a name of your own ending in .json (letters, digits, - and _),
+change it, then press Reload in Settings > Appearance.
+
+"appearance" is "dark" or "light". "base" is the built-in theme any colour you
+leave out comes from: dark, gray, light, paper, sand, linen, nord, noctua,
+vampire or ink. Without it, Dark or Light.
+
+Colours: bg, panel, desk, raised, hover, line, text, read, muted, faint, ring,
+accent, highlight, ok, warn, bad, scrim. Write "#RRGGBB", "#RGB",
+"#RRGGBBAA" or "rgba(r,g,b,a)". What each one colours:
+https://github.com/t21dev/kitab/blob/main/docs/THEMES.md
+"##;
+
 /// A theme file of the user's own (`themes/*.json` in the data folder).
 /// Unlike a built-in it may leave things out: any colour it doesn't give,
 /// and its depth, come from `base` (a built-in id; `dark` or `light` by its
@@ -510,6 +535,20 @@ mod tests {
             let json = BUILTIN_JSON.iter().find(|(k, _)| *k == id).unwrap().1;
             assert!(user_theme(json, "user:copy", id).is_ok(), "{id}");
         }
+    }
+
+    #[test]
+    fn the_sample_theme_loads() {
+        let json = &USER_THEME_SAMPLE[..USER_THEME_SAMPLE
+            .find(
+                "}
+
+",
+            )
+            .unwrap()
+            + 1];
+        let t = user_theme(json, "user:sample", "sample").unwrap();
+        assert_eq!(t.name, "My theme");
     }
 
     #[test]

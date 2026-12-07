@@ -868,7 +868,7 @@ fn reading(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
         ))
         .child(group(
             "Smooth scrolling",
-            Some("The mouse wheel and the arrow, Page Up and Page Down keys glide to where they scroll, and how far a wheel notch goes. A touchpad scrolls as it always does."),
+            Some("The mouse wheel and the arrow, Page Up and Page Down keys glide to where they scroll. A touchpad scrolls as it always does."),
             div()
                 .flex()
                 .flex_col()
@@ -986,7 +986,7 @@ fn reading(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
         ))
         .child(group(
             "Comics",
-            Some("For manga and other comics read from right to left: the left arrow key goes to the next page, and two pages side by side start from the right. For webtoons, manhwa and manhua cut into slices, take the gap between pages away so the strip reads as one picture."),
+            Some("For manga and other comics read from right to left: the left arrow key goes to the next page, and two pages side by side start from the right."),
             div()
                 .flex()
                 .flex_col()
