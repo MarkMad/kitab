@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.20.0] - 2026-12-07
+
+Your own themes; callouts, wikilinks and YouTube video cards in Markdown; new reading settings; and fixes for updates, blurry pages and flicker in two-page view.
+
 ### Added
 - **Support Kitab** in Settings › About: a link to Kitab's Patreon, which helps pay for code signing and app store fees.
 - **Scroll distance** (Settings › Reading › Smooth scrolling): how far a notch of the mouse wheel moves the pages, from Shorter to Long (#56).
