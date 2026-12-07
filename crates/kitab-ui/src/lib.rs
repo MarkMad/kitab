@@ -28,6 +28,7 @@ pub mod shell;
 pub mod shortcuts;
 pub mod style;
 pub mod text_field;
+pub mod themes;
 pub mod toolbar;
 pub mod tooltip;
 

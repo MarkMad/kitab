@@ -156,6 +156,11 @@ const INDEX: &[(Section, &str, &str)] = &[
     ),
     (
         Section::Appearance,
+        "Your own themes",
+        "custom theme user own json file folder colours colors import reload obsidian",
+    ),
+    (
+        Section::Appearance,
         "Match the system's light or dark mode",
         "theme automatic follow system dark light mode os appearance night",
     ),

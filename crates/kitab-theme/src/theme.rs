@@ -136,8 +136,13 @@ pub struct Theme {
 #[derive(Debug, Clone, PartialEq)]
 pub enum ThemeError {
     Json(String),
-    Color { token: String, value: String },
+    Color {
+        token: String,
+        value: String,
+    },
     UnknownBuiltin(String),
+    /// A user theme that parses but can't be used (a shadow too large).
+    Invalid(String),
 }
 
 impl fmt::Display for ThemeError {
@@ -148,6 +153,7 @@ impl fmt::Display for ThemeError {
                 write!(f, "token `{token}` has an invalid colour `{value}`")
             }
             ThemeError::UnknownBuiltin(id) => write!(f, "no built-in theme `{id}`"),
+            ThemeError::Invalid(why) => write!(f, "{why}"),
         }
     }
 }
@@ -273,6 +279,137 @@ impl Theme {
     }
 }
 
+/// A theme file of the user's own (`themes/*.json` in the data folder).
+/// Unlike a built-in it may leave things out: any colour it doesn't give,
+/// and its depth, come from `base` (a built-in id; `dark` or `light` by its
+/// appearance when it names none). `id` is the caller's (from the file
+/// name); the file's own `id`, if any, is ignored. Bad input is an error,
+/// never a panic, and shadows are kept within reason so a file can't make
+/// drawing slow.
+pub fn user_theme(json: &str, id: &str, fallback_name: &str) -> Result<Theme, ThemeError> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct RawUser {
+        #[serde(default)]
+        #[allow(dead_code)]
+        id: Option<String>,
+        name: Option<String>,
+        appearance: Appearance,
+        base: Option<String>,
+        #[serde(default)]
+        colors: RawUserColors,
+        depth: Option<RawDepth>,
+    }
+    #[derive(Deserialize, Default)]
+    #[serde(deny_unknown_fields)]
+    struct RawUserColors {
+        bg: Option<String>,
+        panel: Option<String>,
+        desk: Option<String>,
+        raised: Option<String>,
+        hover: Option<String>,
+        line: Option<String>,
+        text: Option<String>,
+        read: Option<String>,
+        muted: Option<String>,
+        faint: Option<String>,
+        ring: Option<String>,
+        accent: Option<String>,
+        highlight: Option<String>,
+        ok: Option<String>,
+        warn: Option<String>,
+        bad: Option<String>,
+        scrim: Option<String>,
+    }
+    const MAX_SHADOWS: usize = 8;
+    const MAX_OFFSET: f32 = 200.0;
+
+    let raw: RawUser = serde_json::from_str(json).map_err(|e| ThemeError::Json(e.to_string()))?;
+    let base_id = raw.base.as_deref().unwrap_or(match raw.appearance {
+        Appearance::Dark => "dark",
+        Appearance::Light => "light",
+    });
+    let base = builtin(base_id)?;
+    let b = &base.colors;
+    let c = raw.colors;
+    let pick = |token: &str, v: Option<String>, dflt: Rgba| match v {
+        Some(v) => color(token, &v),
+        None => Ok(dflt),
+    };
+    let colors = Colors {
+        bg: pick("bg", c.bg, b.bg)?,
+        panel: pick("panel", c.panel, b.panel)?,
+        desk: pick("desk", c.desk, b.desk)?,
+        raised: pick("raised", c.raised, b.raised)?,
+        hover: pick("hover", c.hover, b.hover)?,
+        line: pick("line", c.line, b.line)?,
+        text: pick("text", c.text, b.text)?,
+        read: pick("read", c.read, b.read)?,
+        muted: pick("muted", c.muted, b.muted)?,
+        faint: pick("faint", c.faint, b.faint)?,
+        ring: pick("ring", c.ring, b.ring)?,
+        accent: pick("accent", c.accent, b.accent)?,
+        highlight: pick("highlight", c.highlight, b.highlight)?,
+        ok: pick("ok", c.ok, b.ok)?,
+        warn: pick("warn", c.warn, b.warn)?,
+        bad: pick("bad", c.bad, b.bad)?,
+        scrim: pick("scrim", c.scrim, b.scrim)?,
+    };
+    let depth = match raw.depth {
+        None => base.depth.clone(),
+        Some(d) => {
+            let depth = Depth {
+                elev: shadows("elev", d.elev)?,
+                well: shadows("well", d.well)?,
+                float: shadows("float", d.float)?,
+                modal: shadows("modal", d.modal)?,
+                sheet: shadows("sheet", d.sheet)?,
+            };
+            for (token, list) in [
+                ("elev", &depth.elev),
+                ("well", &depth.well),
+                ("float", &depth.float),
+                ("modal", &depth.modal),
+                ("sheet", &depth.sheet),
+            ] {
+                if list.len() > MAX_SHADOWS {
+                    return Err(ThemeError::Invalid(format!(
+                        "`{token}` has {} shadows; at most {MAX_SHADOWS}",
+                        list.len()
+                    )));
+                }
+                let sane = |v: f32| v.is_finite() && v.abs() <= MAX_OFFSET;
+                if list.iter().any(|s| {
+                    !(sane(s.x) && sane(s.y) && sane(s.blur) && sane(s.spread)) || s.blur < 0.0
+                }) {
+                    return Err(ThemeError::Invalid(format!(
+                        "a `{token}` shadow is out of range (each value within ±{MAX_OFFSET}, blur not negative)"
+                    )));
+                }
+            }
+            depth
+        }
+    };
+    let name: String = raw
+        .name
+        .map(|n| {
+            n.trim()
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(40)
+                .collect()
+        })
+        .filter(|n: &String| !n.is_empty())
+        .unwrap_or_else(|| fallback_name.chars().take(40).collect());
+    Ok(Theme {
+        id: id.to_string(),
+        name,
+        appearance: raw.appearance,
+        colors,
+        depth,
+    })
+}
+
 /// Load one built-in theme by id.
 pub fn builtin(id: &str) -> Result<Theme, ThemeError> {
     let json = BUILTIN_JSON
@@ -347,6 +484,77 @@ mod tests {
                 assert!(stack[0].is_ring());
             }
         }
+    }
+
+    #[test]
+    fn a_user_theme_fills_what_it_leaves_out_from_its_base() {
+        let t = user_theme(
+            r##"{"name": "Mine", "appearance": "dark", "base": "nord",
+                "colors": {"accent": "#ff8800", "bg": "rgba(10,20,30,1)"}}"##,
+            "user:mine",
+            "mine",
+        )
+        .unwrap();
+        let nord = builtin("nord").unwrap();
+        assert_eq!(t.id, "user:mine");
+        assert_eq!(t.name, "Mine");
+        assert_eq!(t.colors.accent, Rgba::parse("#ff8800").unwrap());
+        assert_eq!(t.colors.text, nord.colors.text);
+        assert_eq!(t.depth, nord.depth);
+        // No base: the built-in of its appearance; no name: the file's.
+        let t = user_theme(r#"{"appearance": "light"}"#, "user:x", "x").unwrap();
+        assert_eq!(t.colors, builtin("light").unwrap().colors);
+        assert_eq!(t.name, "x");
+        // Every built-in still parses as a user theme.
+        for id in BUILTIN_IDS {
+            let json = BUILTIN_JSON.iter().find(|(k, _)| *k == id).unwrap().1;
+            assert!(user_theme(json, "user:copy", id).is_ok(), "{id}");
+        }
+    }
+
+    #[test]
+    fn a_bad_user_theme_is_an_error_not_a_panic() {
+        for bad in [
+            "",
+            "{",
+            "[]",
+            r#"{"appearance": "dim"}"#,
+            r#"{"name": "No appearance"}"#,
+            r#"{"appearance": "dark", "base": "nope"}"#,
+            r#"{"appearance": "dark", "colors": {"bg": "blue-ish"}}"#,
+            r##"{"appearance": "dark", "colors": {"bgg": "#000"}}"##,
+            r#"{"appearance": "dark", "colors": {"bg": 5}}"#,
+            r#"{"appearance": "dark", "depth": {"elev": [], "well": [], "float": [], "modal": []}}"#,
+            r##"{"appearance": "dark", "depth": {"elev": [{"inset": false, "x": 0, "y": 0, "blur": 1e30, "spread": 0, "color": "#000"}], "well": [], "float": [], "modal": [], "sheet": []}}"##,
+            r##"{"appearance": "dark", "depth": {"elev": [{"inset": false, "x": 0, "y": 0, "blur": -4, "spread": 0, "color": "#000"}], "well": [], "float": [], "modal": [], "sheet": []}}"##,
+        ] {
+            assert!(user_theme(bad, "user:bad", "bad").is_err(), "{bad}");
+        }
+        // The shadow checks themselves (the colour is fine).
+        let shadow = |blur: &str| {
+            format!(
+                r##"{{"appearance": "dark", "depth": {{"elev": [{{"inset": false, "x": 0, "y": 0, "blur": {blur}, "spread": 0, "color": "#000"}}], "well": [], "float": [], "modal": [], "sheet": []}}}}"##
+            )
+        };
+        assert!(user_theme(&shadow("4"), "user:ok", "ok").is_ok());
+        for bad in ["1e30", "-4", "201"] {
+            assert!(
+                matches!(
+                    user_theme(&shadow(bad), "user:b", "b"),
+                    Err(ThemeError::Invalid(_))
+                ),
+                "{bad}"
+            );
+        }
+        let many = format!(
+            r#"{{"appearance": "dark", "depth": {{"elev": [{}], "well": [], "float": [], "modal": [], "sheet": []}}}}"#,
+            [r##"{"inset": false, "x": 0, "y": 0, "blur": 1, "spread": 0, "color": "#000"}"##; 9]
+                .join(",")
+        );
+        assert!(matches!(
+            user_theme(&many, "user:b", "b"),
+            Err(ThemeError::Invalid(_))
+        ));
     }
 
     #[test]

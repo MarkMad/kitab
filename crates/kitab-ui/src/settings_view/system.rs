@@ -93,7 +93,13 @@ const TYPE_IDS: [&str; 8] = [
 ];
 
 /// A secondary button for a well row ("Make default…", "Clear").
-fn button(id: &'static str, label: &str, danger: bool, st: &Style, on_click: Click) -> AnyElement {
+pub(super) fn button(
+    id: &'static str,
+    label: &str,
+    danger: bool,
+    st: &Style,
+    on_click: Click,
+) -> AnyElement {
     crate::kbd::stop_solid(div().id(id), st)
         .flex_none()
         .h(px(28.0))
@@ -117,7 +123,10 @@ fn button(id: &'static str, label: &str, danger: bool, st: &Style, on_click: Cli
 }
 
 /// Run `f` on the workspace from a click.
-fn act(ws: &WeakEntity<Workspace>, f: fn(&mut Workspace, &mut gpui::Context<Workspace>)) -> Click {
+pub(super) fn act(
+    ws: &WeakEntity<Workspace>,
+    f: fn(&mut Workspace, &mut gpui::Context<Workspace>),
+) -> Click {
     let ws = ws.clone();
     Box::new(move |_, cx| {
         let _ = ws.update(cx, f);

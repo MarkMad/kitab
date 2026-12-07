@@ -510,7 +510,7 @@ impl Workspace {
     /// saved at once. The library, marks and tabs aren't settings and stay.
     pub(crate) fn restore_defaults(&mut self, cx: &mut Context<Self>) {
         if self.themes.is_empty() {
-            self.themes = kitab_theme::builtin_all().unwrap_or_default();
+            self.reload_themes();
         }
         let defaults = crate::settings::Settings::default();
         let theme = self.themes.iter().find(|t| t.id == defaults.theme).cloned();
@@ -729,6 +729,51 @@ impl Workspace {
             })
             .detach();
         }
+    }
+
+    /// Settings › Appearance › Your own themes: make the themes folder (with
+    /// a sample to copy) and show it in the file manager.
+    pub(crate) fn open_themes_folder(&mut self, cx: &mut Context<Self>) {
+        let Some(dir) = crate::themes::dir() else {
+            return;
+        };
+        let path = dir.clone();
+        cx.spawn(async move |_, cx| {
+            let made = cx
+                .background_spawn(async move {
+                    std::fs::create_dir_all(&dir)?;
+                    let sample = dir.join("example.json.txt");
+                    if !sample.exists() {
+                        std::fs::write(&sample, crate::themes::SAMPLE)?;
+                    }
+                    std::io::Result::Ok(())
+                })
+                .await;
+            match made {
+                Ok(()) => {
+                    let _ = cx.update(|cx| cx.open_with_system(&path));
+                }
+                Err(e) => log::warn!("could not make the themes folder: {e}"),
+            }
+        })
+        .detach();
+    }
+
+    /// Settings › Appearance › Your own themes › Reload.
+    pub(crate) fn reload_themes_now(&mut self, cx: &mut Context<Self>) {
+        self.reload_themes();
+        let mine = self
+            .themes
+            .iter()
+            .filter(|t| t.id.starts_with(crate::themes::USER_PREFIX))
+            .count();
+        let text = match (mine, self.theme_problems.len()) {
+            (0, 0) => "No theme files found".to_string(),
+            (n, 0) => format!("{n} theme{} loaded", if n == 1 { "" } else { "s" }),
+            (n, bad) => format!("{n} loaded, {bad} with a problem"),
+        };
+        self.toast(text, !self.theme_problems.is_empty(), None, cx);
+        cx.notify();
     }
 
     // ── keymap.json ──

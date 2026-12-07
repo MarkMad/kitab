@@ -194,6 +194,7 @@ pub fn panel(
     section: Section,
     st: &Style,
     themes: &[Theme],
+    theme_problems: &[String],
     hex: &HexState,
     sys: &SystemInfo,
     search: Option<&gpui::Entity<crate::text_field::TextField>>,
@@ -303,7 +304,9 @@ pub fn panel(
 
     let body = match section {
         _ if searching => search::results(&ws, query, st),
-        Section::Appearance => appearance(&ws, st, themes, hex, toolbar_sel, window),
+        Section::Appearance => {
+            appearance(&ws, st, themes, theme_problems, hex, toolbar_sel, window)
+        }
         Section::Reading => reading(&ws, st),
         Section::Home => home_section(&ws, st),
         Section::Library => system::library(&ws, sys, st),
@@ -423,6 +426,7 @@ fn appearance(
     ws: &WeakEntity<Workspace>,
     st: &Style,
     themes: &[Theme],
+    theme_problems: &[String],
     hex: &HexState,
     toolbar_sel: Option<crate::toolbar::Tool>,
     window: &Window,
@@ -456,7 +460,8 @@ fn appearance(
         .flex_col()
         .gap(px(12.0))
         .child(theme_cards)
-        .child(system_theme_rows(ws, st, themes));
+        .child(system_theme_rows(ws, st, themes))
+        .child(own_themes_row(ws, st, theme_problems));
     let mut density_cards = div().flex().flex_wrap().gap(px(12.0));
     for (ix, (d, label, hint)) in [
         (Density::Dense, "Dense", "Most on screen"),
@@ -1520,6 +1525,45 @@ fn font_button(
 
 /// "Match the system": a switch, and (when on) which light and which dark
 /// theme the system's modes bring.
+/// Your own themes: open the folder, read it again, and what's wrong with
+/// any file that couldn't be used.
+fn own_themes_row(ws: &WeakEntity<Workspace>, st: &Style, problems: &[String]) -> AnyElement {
+    let buttons = div()
+        .flex()
+        .gap(px(8.0))
+        .child(system::button(
+            "themes-folder",
+            "Open folder",
+            false,
+            st,
+            system::act(ws, |ws, cx| ws.open_themes_folder(cx)),
+        ))
+        .child(system::button(
+            "themes-reload",
+            "Reload",
+            false,
+            st,
+            system::act(ws, |ws, cx| ws.reload_themes_now(cx)),
+        ))
+        .into_any_element();
+    let mut col = div().flex().flex_col().gap(px(6.0)).child(well_row(
+        "Your own themes",
+        "JSON files in the themes folder show here after the built-in ones. Any colour a file leaves out comes from a built-in theme.",
+        buttons,
+        st,
+    ));
+    for p in problems.iter().take(8) {
+        col = col.child(
+            div()
+                .px(px(14.0))
+                .text_size(px(12.0))
+                .text_color(st.c(|c| c.bad))
+                .child(p.clone()),
+        );
+    }
+    col.into_any_element()
+}
+
 fn system_theme_rows(ws: &WeakEntity<Workspace>, st: &Style, themes: &[Theme]) -> AnyElement {
     let toggle: Click = {
         let ws = ws.clone();

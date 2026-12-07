@@ -771,7 +771,8 @@ pub struct WindowPlace {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
-    /// A built-in theme id (`kitab_theme::BUILTIN_IDS`).
+    /// A built-in theme id (`kitab_theme::BUILTIN_IDS`) or a user theme's
+    /// (`user:` and its file name, crate::themes).
     pub theme: String,
     pub density: Density,
     /// A preset or a custom colour; adjusted per theme for contrast.
@@ -1181,9 +1182,9 @@ struct File {
     window: Option<WindowPlace>,
 }
 
-/// A built-in theme id, or `fallback` for one Kitab doesn't have.
+/// A built-in or user theme id, or `fallback` for one Kitab can't have.
 fn theme_id(id: String, fallback: &str) -> String {
-    if kitab_theme::BUILTIN_IDS.contains(&id.as_str()) {
+    if crate::themes::is_known_id(&id) {
         id
     } else {
         fallback.into()
@@ -1338,7 +1339,7 @@ impl Settings {
     /// settings (PLAN.md §3.6).
     pub fn from_json(text: &str) -> Result<Self, String> {
         let f: File = serde_json::from_str(text).map_err(|e| e.to_string())?;
-        let theme = if kitab_theme::BUILTIN_IDS.contains(&f.theme.as_str()) {
+        let theme = if crate::themes::is_known_id(&f.theme) {
             f.theme
         } else {
             Settings::default().theme

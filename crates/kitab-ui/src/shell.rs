@@ -127,8 +127,10 @@ pub struct Workspace {
     /// Focus mode with the sidebar called back (Ctrl+B or the corner
     /// button); focus mode itself stays on.
     focus_sidebar: bool,
-    /// Built-in themes, parsed when Settings first opens.
+    /// Built-in and user themes, read when Settings opens.
     themes: Vec<Theme>,
+    /// User theme files that couldn't be used, and why (Settings shows them).
+    theme_problems: Vec<String>,
     closed: Vec<PathBuf>,
     /// The sidebar is sliding shut; it leaves the layout when that ends.
     sidebar_closing: bool,
@@ -352,6 +354,7 @@ impl Workspace {
             tab_ghost_serial: 0,
             welcome_pending: false,
             themes: Vec::new(),
+            theme_problems: Vec::new(),
             closed: Vec::new(),
             sidebar_closing: false,
             sidebar_serial: 0,
@@ -1185,15 +1188,21 @@ impl Workspace {
     }
 
     fn cycle_theme(&mut self, cx: &mut Context<Self>) {
-        let ids = kitab_theme::BUILTIN_IDS;
+        self.reload_themes();
         let current = Style::get(cx).theme.id.clone();
-        let next = ids
+        let next = self
+            .themes
             .iter()
-            .position(|id| *id == current)
-            .map_or(0, |i| (i + 1) % ids.len());
-        if let Ok(theme) = kitab_theme::builtin(ids[next]) {
+            .position(|t| t.id == current)
+            .map_or(0, |i| (i + 1) % self.themes.len().max(1));
+        if let Some(theme) = self.themes.get(next).cloned() {
             self.change_style(&move |s: &mut Style| s.set_theme(theme.clone()), cx);
         }
+    }
+
+    /// Read the built-in and user themes again (a few small files).
+    pub(crate) fn reload_themes(&mut self) {
+        (self.themes, self.theme_problems) = crate::themes::all();
     }
 
     fn active_reader(&self) -> Option<&Entity<Reader>> {
@@ -4787,7 +4796,7 @@ impl Workspace {
         if st.theme.id == want {
             return;
         }
-        if let Ok(theme) = kitab_theme::builtin(&want) {
+        if let Some(theme) = crate::themes::find(&want) {
             self.change_style(&move |s: &mut Style| s.set_theme(theme.clone()), cx);
         }
     }
@@ -4978,9 +4987,8 @@ impl Workspace {
     }
 
     pub(crate) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.themes.is_empty() {
-            self.themes = kitab_theme::builtin_all().unwrap_or_default();
-        }
+        // Read each time, so a theme file just added or fixed shows.
+        self.reload_themes();
         self.menu = None;
         self.menu_closing = None;
         self.settings = Some(self.settings_section);
@@ -5288,7 +5296,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if self.themes.is_empty() {
-            self.themes = kitab_theme::builtin_all().unwrap_or_default();
+            self.reload_themes();
         }
         let vp = window.viewport_size();
         let st = Style::get(cx).clone();
@@ -7170,6 +7178,7 @@ impl Workspace {
                 section,
                 st,
                 &self.themes,
+                &self.theme_problems,
                 &self.hex,
                 &self.system,
                 self.settings_search.as_ref().map(|(f, _)| f),

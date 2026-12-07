@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Callouts in Markdown**: Obsidian's and GitHub's `> [!note]`, `> [!tip] A title`, `> [!warning]` and the rest are drawn as tinted boxes with an icon and a title. Folding ones (`[!faq]-`) are shown open.
 - **YouTube videos as video cards**: a YouTube link on a line of its own, a picture of one, or an `<iframe>` embed shows as a player-style card that plays it in your browser, from its start time. Nothing is loaded from YouTube while you read.
 - **Wikilinks**: `[[Note]]`, `[[Note#Heading|its text]]` and `![[picture.png]]` work, and a note or picture that isn't next to the file is found by name in the vault (the nearest folder above with `.obsidian`, else the note's folder and those below it).
+- **Your own themes** (Settings › Appearance): JSON files in the `themes` folder of Kitab's data folder show after the built-in themes, and any colour a file leaves out comes from a built-in theme. Open folder makes the folder with a sample to copy, Reload reads it again, and a file with a mistake is named with what's wrong instead of being loaded. [docs/THEMES.md](docs/THEMES.md) describes the file.
 
 ### Changed
 - **Focus mode hides the pointer and the corner buttons** after two seconds without moving the mouse; moving it brings them back (#54).
