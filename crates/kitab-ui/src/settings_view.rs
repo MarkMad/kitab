@@ -7,19 +7,20 @@
 use crate::icons::icon;
 use crate::settings::{DockAt, Layout, PageCorners, PageNav, TabsAt};
 use crate::shell::Workspace;
-use crate::shortcuts;
 use crate::style::{Style, hsla};
 use crate::tooltip::Tip;
 use gpui::{
     AnyElement, App, BoxShadow, ElementId, FocusHandle, FontWeight, InteractiveElement,
     IntoElement, KeyDownEvent, ParentElement, SharedString, StatefulInteractiveElement, Styled,
-    WeakEntity, Window, div, point, prelude::FluentBuilder, px, relative, svg,
+    WeakEntity, Window, div, img, point, prelude::FluentBuilder, px, relative, svg,
 };
 use kitab_theme::{Accent, AccentPreset, Appearance, Density, Theme, hue_swatch};
 
 mod search;
+mod shortcuts_ui;
 mod system;
 mod toolbar_editor;
+pub use shortcuts_ui::{KeysEd, KeysView, Rec as KeysRec};
 pub use system::{CliStatus, SystemInfo, UpdateState};
 
 /// The custom accent's hex field.
@@ -193,6 +194,7 @@ pub fn panel(
     section: Section,
     st: &Style,
     themes: &[Theme],
+    theme_problems: &[String],
     hex: &HexState,
     sys: &SystemInfo,
     search: Option<&gpui::Entity<crate::text_field::TextField>>,
@@ -200,9 +202,11 @@ pub fn panel(
     scroll: &gpui::ScrollHandle,
     found: Option<Found>,
     toolbar_sel: Option<crate::toolbar::Tool>,
+    keys: KeysView,
     window: &Window,
 ) -> AnyElement {
     let searching = !query.trim().is_empty();
+    let key_editor = section == Section::Shortcuts && !searching;
     FOUND.with(|f| *f.borrow_mut() = found.filter(|_| !searching));
     let rail = {
         let mut rail = div()
@@ -300,12 +304,14 @@ pub fn panel(
 
     let body = match section {
         _ if searching => search::results(&ws, query, st),
-        Section::Appearance => appearance(&ws, st, themes, hex, toolbar_sel, window),
+        Section::Appearance => {
+            appearance(&ws, st, themes, theme_problems, hex, toolbar_sel, window)
+        }
         Section::Reading => reading(&ws, st),
         Section::Home => home_section(&ws, st),
         Section::Library => system::library(&ws, sys, st),
         Section::FileTypes => system::file_types(&ws, sys, st),
-        Section::Shortcuts => shortcuts_section(&ws, st),
+        Section::Shortcuts => div().into_any_element(),
         Section::Signing => system::signing(&ws, sys, st),
         Section::Advanced => system::advanced(&ws, sys, st),
         Section::About => system::about(&ws, sys, st),
@@ -355,32 +361,42 @@ pub fn panel(
                         ),
                 ),
         )
-        .child(
-            div()
-                .id("settings-body")
-                .flex_1()
-                .overflow_y_scroll()
-                .track_scroll(scroll)
-                // Each section (and the search results) rises in when shown.
-                .child(crate::motion::enter(
-                    div()
-                        .relative()
-                        .flex()
-                        .flex_col()
-                        .gap(px(28.0))
-                        .px(px(24.0))
-                        .py(px(22.0))
-                        .child(body),
-                    ElementId::NamedInteger(
-                        "settings-section".into(),
-                        section as u64 + if searching { 100 } else { 0 },
-                    ),
-                    st.animations,
-                    crate::motion::From::Below(6.0),
-                    crate::motion::BASE,
-                    std::time::Duration::ZERO,
-                )),
-        );
+        .when(key_editor, |d| {
+            d.child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .child(shortcuts_ui::editor(&ws, keys, st)),
+            )
+        })
+        .when(!key_editor, |d| {
+            d.child(
+                div()
+                    .id("settings-body")
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .track_scroll(scroll)
+                    // Each section (and the search results) rises in when shown.
+                    .child(crate::motion::enter(
+                        div()
+                            .relative()
+                            .flex()
+                            .flex_col()
+                            .gap(px(28.0))
+                            .px(px(24.0))
+                            .py(px(22.0))
+                            .child(body),
+                        ElementId::NamedInteger(
+                            "settings-section".into(),
+                            section as u64 + if searching { 100 } else { 0 },
+                        ),
+                        st.animations,
+                        crate::motion::From::Below(6.0),
+                        crate::motion::BASE,
+                        std::time::Duration::ZERO,
+                    )),
+            )
+        });
 
     // Sized from the window: the panel sits in auto-sized wrappers (motion),
     // so a relative max width would resolve against its own content.
@@ -405,10 +421,12 @@ pub fn panel(
 
 // ── sections ─────────────────────────────────────────────────────────────
 
+#[allow(clippy::too_many_arguments)]
 fn appearance(
     ws: &WeakEntity<Workspace>,
     st: &Style,
     themes: &[Theme],
+    theme_problems: &[String],
     hex: &HexState,
     toolbar_sel: Option<crate::toolbar::Tool>,
     window: &Window,
@@ -442,7 +460,8 @@ fn appearance(
         .flex_col()
         .gap(px(12.0))
         .child(theme_cards)
-        .child(system_theme_rows(ws, st, themes));
+        .child(system_theme_rows(ws, st, themes))
+        .child(own_themes_row(ws, st, theme_problems));
     let mut density_cards = div().flex().flex_wrap().gap(px(12.0));
     for (ix, (d, label, hint)) in [
         (Density::Dense, "Dense", "Most on screen"),
@@ -866,6 +885,27 @@ fn reading(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
                     st,
                 ))
                 .child(well_row(
+                    "Scroll distance",
+                    "How far a notch of the mouse wheel moves the pages.",
+                    div()
+                        .id("wheel-step")
+                        .child(segmented(
+                            crate::settings::WheelStep::ALL
+                                .into_iter()
+                                .map(|v| {
+                                    (
+                                        SharedString::from(v.label()),
+                                        st.wheel_step == v,
+                                        change(ws, move |s: &mut Style| s.wheel_step = v),
+                                    )
+                                })
+                                .collect(),
+                            st,
+                        ))
+                        .into_any_element(),
+                    st,
+                ))
+                .child(well_row(
                     "Glide at 60 frames a second",
                     "Uses about a third of the CPU while scrolling on 120 to 165 Hz screens, a little less smooth. Off, the glide follows the screen's refresh rate.",
                     switch(
@@ -902,7 +942,7 @@ fn reading(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
         ))
         .child(group(
             "Page colour",
-            Some("For PDFs, comics, DjVu and XPS. Soft grey dims white paper to a light grey, for less glare; Dark turns white paper dark and keeps pictures' colours; Theme colours use your theme's page and text colours. Books and Markdown follow the theme already."),
+            Some("For PDFs, comics, DjVu and XPS. Soft grey dims white paper to a light grey, for less glare; Dark turns white paper dark and keeps pictures' colours; Theme colours use your theme's page and text colours. Shift+I switches between the file's own colours and the one chosen here. Books and Markdown follow the theme already."),
             div()
                 .id("page-colour")
                 .flex()
@@ -913,7 +953,13 @@ fn reading(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
                             (
                                 SharedString::from(v.label()),
                                 st.page_colour == v,
-                                change(ws, move |s: &mut Style| s.page_colour = v),
+                                change(ws, move |s: &mut Style| {
+                                    s.page_colour = v;
+                                    // Shift+I comes back to this one.
+                                    if v != crate::settings::PageColour::Original {
+                                        s.page_colour_back = v;
+                                    }
+                                }),
                             )
                         })
                         .collect(),
@@ -923,19 +969,66 @@ fn reading(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
             st,
         ))
         .child(group(
-            "Comics",
-            Some("For manga and other comics read from right to left: the left arrow key goes to the next page, and two pages side by side start from the right."),
+            "Darker text",
+            Some("For PDFs and XPS. Darkens the soft edges of letters so thin or light text reads crisper, much as Adobe's and Edge's PDF views draw it. Pictures on the page come out a little darker too. Off: pages exactly as the document draws them."),
             well_row(
-                "Read comics right to left",
+                "Darker text",
                 "",
                 switch(
-                    "comic-rtl",
-                    st.comic_rtl,
+                    "darker-text",
+                    st.darker_text,
                     st,
-                    change(ws, |s: &mut Style| s.comic_rtl = !s.comic_rtl),
+                    change(ws, |s: &mut Style| s.darker_text = !s.darker_text),
                 ),
                 st,
             ),
+            st,
+        ))
+        .child(group(
+            "Comics",
+            Some("For manga and other comics read from right to left: the left arrow key goes to the next page, and two pages side by side start from the right."),
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(12.0))
+                .child(well_row(
+                    "Read comics right to left",
+                    "",
+                    switch(
+                        "comic-rtl",
+                        st.comic_rtl,
+                        st,
+                        change(ws, |s: &mut Style| s.comic_rtl = !s.comic_rtl),
+                    ),
+                    st,
+                ))
+                .child(well_row(
+                    "Gap between pages",
+                    "Comics only (CBZ, CBR, CB7, zips of pictures). At None and Hairline the pages lose their shadow and rounded corners.",
+                    div()
+                        .id("comic-gap")
+                        .child(segmented(
+                            [
+                                ("None", 0u16),
+                                ("Hairline", 4),
+                                ("Small", 10),
+                                ("Normal", crate::settings::COMIC_GAP_DEFAULT),
+                                ("Wide", crate::settings::COMIC_GAP_MAX),
+                            ]
+                            .into_iter()
+                            .map(|(name, gap)| {
+                                (
+                                    SharedString::from(name),
+                                    st.comic_gap == gap,
+                                    change(ws, move |s: &mut Style| s.comic_gap = gap),
+                                )
+                            })
+                            .collect(),
+                            st,
+                        ))
+                        .into_any_element(),
+                    st,
+                )),
             st,
         ))
         .child(group(
@@ -1432,6 +1525,45 @@ fn font_button(
 
 /// "Match the system": a switch, and (when on) which light and which dark
 /// theme the system's modes bring.
+/// Your own themes: open the folder, read it again, and what's wrong with
+/// any file that couldn't be used.
+fn own_themes_row(ws: &WeakEntity<Workspace>, st: &Style, problems: &[String]) -> AnyElement {
+    let buttons = div()
+        .flex()
+        .gap(px(8.0))
+        .child(system::button(
+            "themes-folder",
+            "Open folder",
+            false,
+            st,
+            system::act(ws, |ws, cx| ws.open_themes_folder(cx)),
+        ))
+        .child(system::button(
+            "themes-reload",
+            "Reload",
+            false,
+            st,
+            system::act(ws, |ws, cx| ws.reload_themes_now(cx)),
+        ))
+        .into_any_element();
+    let mut col = div().flex().flex_col().gap(px(6.0)).child(well_row(
+        "Your own themes",
+        "JSON files in the themes folder show here after the built-in ones. Any colour a file leaves out comes from a built-in theme.",
+        buttons,
+        st,
+    ));
+    for p in problems.iter().take(8) {
+        col = col.child(
+            div()
+                .px(px(14.0))
+                .text_size(px(12.0))
+                .text_color(st.c(|c| c.bad))
+                .child(p.clone()),
+        );
+    }
+    col.into_any_element()
+}
+
 fn system_theme_rows(ws: &WeakEntity<Workspace>, st: &Style, themes: &[Theme]) -> AnyElement {
     let toggle: Click = {
         let ws = ws.clone();
@@ -1509,6 +1641,42 @@ fn change(ws: &WeakEntity<Workspace>, f: impl Fn(&mut Style) + 'static) -> Click
     Box::new(move |_, cx| {
         let _ = ws.update(cx, |ws, cx| ws.change_style(&f, cx));
     })
+}
+
+/// A document icon style's icons in a row on the page colour (Settings ›
+/// File types › Icon style, DESIGN.md § Document icons): PDF, EPUB, JSON and
+/// Markdown at 16 or 24 px, or seven formats at 48.
+pub(crate) fn doc_icon_strip(
+    style: kitab_os::assoc::IconStyle,
+    size: u32,
+    st: &Style,
+) -> AnyElement {
+    let exts: &[&str] = if size >= 48 {
+        &["pdf", "epub", "md", "json", "csv", "txt", "cbz"]
+    } else {
+        &["pdf", "epub", "json", "md"]
+    };
+    let (gap, pad, radius) = match size {
+        48.. => (10.0, 10.0, 8.0),
+        24.. => (4.0, 4.0, 6.0),
+        _ => (2.0, 3.0, 5.0),
+    };
+    div()
+        .flex()
+        .flex_none()
+        .items_end()
+        .gap(px(gap))
+        .p(px(pad))
+        .rounded(px(radius))
+        .bg(st.c(|c| c.bg))
+        .children(exts.iter().map(|e| {
+            img(gpui::ImageSource::Resource(gpui::Resource::Embedded(
+                format!("doc-icons/{}/{e}-{size}.png", style.id()).into(),
+            )))
+            .size(px(size as f32))
+            .flex_none()
+        }))
+        .into_any_element()
 }
 
 fn group(title: &str, note: Option<&str>, content: impl IntoElement, st: &Style) -> AnyElement {
@@ -2886,60 +3054,6 @@ fn custom_picker(
 }
 
 // ── shortcuts ────────────────────────────────────────────────────────────
-
-fn shortcuts_section(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
-    let mut col = div()
-        .flex()
-        .flex_col()
-        .gap(px(24.0))
-        .child(system::keymap_row(ws, st));
-    for g in shortcuts::GROUPS {
-        let mut list = div()
-            .flex()
-            .flex_col()
-            .rounded(px(12.0))
-            .bg(st.c(|c| c.panel))
-            .shadow(st.well());
-        let last = g.rows.len().saturating_sub(1);
-        for (i, (what, keys)) in g.rows.iter().enumerate() {
-            let mut caps = div().flex().items_center().gap(px(4.0));
-            let keys = shortcuts::for_os(keys);
-            for (ai, alt) in keys.split(" / ").enumerate() {
-                if ai > 0 {
-                    caps = caps.child(
-                        div()
-                            .px(px(4.0))
-                            .text_size(px(11.0))
-                            .text_color(st.c(|c| c.faint))
-                            .child("or"),
-                    );
-                }
-                for cap in shortcuts::caps(alt) {
-                    caps = caps.child(keycap(cap, st));
-                }
-            }
-            list = list.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(12.0))
-                    .min_h(px(38.0))
-                    .px(px(14.0))
-                    .when(i < last, |d| d.border_b_1().border_color(st.c(|c| c.line)))
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_size(st.px(|m| m.ui_text))
-                            .text_color(st.c(|c| c.text))
-                            .child(*what),
-                    )
-                    .child(caps),
-            );
-        }
-        col = col.child(group(g.title, None, list, st));
-    }
-    col.into_any_element()
-}
 
 fn keycap(text: &str, st: &Style) -> AnyElement {
     div()

@@ -119,6 +119,10 @@ pub const GROUPS: &[Group] = &[
             ("Single page", "Ctrl+6"),
             ("Two pages side by side", "Ctrl+7"),
             ("Book view (cover alone, then pairs)", "Ctrl+8"),
+            (
+                "Page colour: as the file has them, or your choice",
+                "Shift+I",
+            ),
             ("Rotate clockwise", "Ctrl+Shift+="),
             ("Rotate counter-clockwise", "Ctrl+Shift+-"),
             ("Next theme", "Ctrl+Shift+L"),

@@ -33,6 +33,7 @@ mod marks_list;
 mod markup;
 mod math_view;
 mod md_select;
+mod vault;
 
 /// A code block's scroll bar thumb being dragged: which block, where the
 /// pointer and the scroll were when it was grabbed.
@@ -268,7 +269,7 @@ pub struct Reader {
     /// The tab has closed: its document is handed back and never reopened.
     pub(crate) closing: bool,
     /// The page colour the cached pages were drawn in.
-    drawn_tint: Option<tint::Tint>,
+    drawn_look: tint::Look,
     /// Deep zoom's sharp tiles over pages too large to draw whole.
     tiles: tiles::Tiles,
     /// One page across, two, or two after a cover alone (Ctrl+6/7/8).
@@ -375,6 +376,10 @@ pub struct Reader {
     dock: dock::DockState,
     /// Room kept free above the first page (sidebar tabs: the window buttons).
     top_inset: f32,
+    /// Space between one page and the next: `GAP`, or for a comic the gap
+    /// chosen in Settings › Reading › Comics. The margins round the pages
+    /// stay `GAP`.
+    page_gap: f32,
     /// A Markdown document: its blocks are the list's items instead of pages.
     md: Option<markdown::MdState>,
     /// A text file showing as a book is to open in the editor instead, this
@@ -382,6 +387,12 @@ pub struct Reader {
     as_text: Option<f32>,
     /// Ctrl+wheel's movement not yet a whole text-size step (data files).
     text_zoom_acc: f32,
+    /// A touchpad's movement over the page track not yet a whole step.
+    track_wheel_acc: f32,
+    /// Where the last turn of the wheel over the page track sent it, and
+    /// when: the next turn goes on from there, not from the page still on
+    /// its way into view.
+    track_wheel_to: Option<(usize, std::time::Instant)>,
     /// A book's layout (EPUB, MOBI, FB2, TXT); `None` for files with pages.
     book: Option<book::BookState>,
     /// Drawing and markup on the pages.
@@ -540,9 +551,8 @@ const GLIDE_FRAME: Duration = Duration::from_micros(16_667);
 /// Smooth scrolling covers 63 % of what is left in this many seconds.
 const GLIDE_TIME: f32 = 0.07;
 
-/// How far one line of a mouse wheel scrolls the pages, in pixels: a notch
-/// is usually three lines, so about 100 px, as a web browser scrolls.
-const WHEEL_LINE: f32 = 33.0;
+/// A touchpad's movement over the page track that makes one step.
+const TRACK_WHEEL_STEP: f32 = 50.0;
 
 /// What a page render is for: the reading view (a quick preview or the sharp
 /// page) or a thumbnail in the Pages pane, with its own test for whether it
@@ -590,7 +600,7 @@ impl Reader {
             last_page: 0,
             save_scheduled: false,
             closing: false,
-            drawn_tint: None,
+            drawn_look: tint::Look::default(),
             tiles: Default::default(),
             spread: Spread::Single,
             spread_rtl: false,
@@ -645,9 +655,12 @@ impl Reader {
             md_base: f32::from(Style::get(cx).md_text) / 100.0,
             dock: dock::DockState::default(),
             top_inset: 0.0,
+            page_gap: GAP,
             md: None,
             as_text: None,
             text_zoom_acc: 0.0,
+            track_wheel_acc: 0.0,
+            track_wheel_to: None,
             book: None,
             markup: markup::MarkupState::default(),
             form: form::FormState::default(),
@@ -1085,7 +1098,10 @@ impl Reader {
                     let mtime = meta.modified().ok();
                     let bytes = std::fs::read(&path).map_err(|_| OpenError::NotFound)?;
                     let text = String::from_utf8_lossy(&bytes);
-                    let doc = syntax.parse(&text);
+                    let mut doc = syntax.parse(&text);
+                    if let Some(dir) = path.parent() {
+                        vault::resolve(&mut doc, dir);
+                    }
                     let info = DocInfo {
                         format: match syntax {
                             kitab_md::Syntax::Markdown | kitab_md::Syntax::Mdx => {
@@ -1305,12 +1321,38 @@ impl Reader {
             .unwrap_or(SizePt { w: 612.0, h: 792.0 })
     }
 
+    /// A comic (CBZ, CBR, CB7, a zip of pictures): its pages may sit closer.
+    fn is_comic(&self) -> bool {
+        self.info.as_ref().is_some_and(|i| {
+            matches!(
+                i.format,
+                kitab_core::Format::Cbz | kitab_core::Format::Cbr | kitab_core::Format::Cb7
+            )
+        })
+    }
+
+    /// The gap pages should have now: Settings › Reading › Comics for a
+    /// comic, `GAP` for the rest.
+    fn wanted_page_gap(&self, st: &Style) -> f32 {
+        if self.is_comic() {
+            f32::from(st.comic_gap.min(crate::settings::COMIC_GAP_MAX))
+        } else {
+            GAP
+        }
+    }
+
+    /// Pages so close (4 px or less) that they read as one strip: no shadow
+    /// or rounded corners between them.
+    fn seamless(&self) -> bool {
+        self.page_gap <= 4.0
+    }
+
     /// Space above page `ix`'s sheet inside its list item.
     fn sheet_top_pad(&self, ix: usize) -> f32 {
         if ix == 0 {
             GAP + self.top_inset
         } else {
-            GAP / 2.0
+            self.page_gap / 2.0
         }
     }
 
@@ -1515,7 +1557,7 @@ impl Reader {
         let page = self
             .row_lead(top.item_ix)
             .min(self.page_count().saturating_sub(1));
-        let before = self.page_size(page).h * self.px_per_pt(page) + GAP;
+        let before = self.page_size(page).h * self.px_per_pt(page) + self.page_gap;
         let fraction = if before > 0.0 {
             f32::from(top.offset_in_item) / before
         } else {
@@ -1542,7 +1584,7 @@ impl Reader {
             self.pending.clear();
         }
         self.list.reset(self.page_count());
-        let after = self.page_size(page).h * self.px_per_pt(page) + GAP;
+        let after = self.page_size(page).h * self.px_per_pt(page) + self.page_gap;
         self.list.scroll_to(ListOffset {
             item_ix: page,
             offset_in_item: px(fraction * after),
@@ -1560,7 +1602,7 @@ impl Reader {
         if self.row_lead(ix) != ix {
             return 0.0;
         }
-        self.page_size(ix).h * self.px_per_pt(ix) + GAP
+        self.page_size(ix).h * self.px_per_pt(ix) + self.page_gap
     }
 
     /// The spot `y` pixels below the top of the view: a row and how far
@@ -1866,6 +1908,20 @@ impl Reader {
         )
     }
 
+    /// What is done to this document's rendered pages: its page colour, and
+    /// Settings › Reading › Darker text for PDFs and XPS (comics, DjVu and
+    /// pictures are pictures: they stay as drawn).
+    pub(crate) fn page_look(&self, cx: &gpui::App) -> tint::Look {
+        let text_pages = self
+            .info
+            .as_ref()
+            .is_some_and(|i| matches!(i.format, kitab_core::Format::Pdf | kitab_core::Format::Xps));
+        tint::Look {
+            tint: self.page_tint(cx),
+            darken: text_pages && self.md.is_none() && Style::get(cx).darker_text,
+        }
+    }
+
     /// The sheet's colour before its picture arrives: white, or what the
     /// page colour makes of white (no white flash in Dark or Soft grey).
     pub(crate) fn paper(&self, cx: &gpui::App) -> gpui::Hsla {
@@ -1986,6 +2042,51 @@ impl Reader {
     }
 
     /// Scrubber: go to the page under window x `x`.
+    /// The wheel over the page track: it turns the track like a slider, up
+    /// (or right) moving on, a page a notch (a screen in Markdown, like its
+    /// steppers). Not the way the page scrolls: the track is a dial, not
+    /// the page. A touchpad's fine steps add up to one; a tilting wheel or
+    /// Shift+wheel counts too.
+    fn wheel_track(&mut self, e: &ScrollWheelEvent, cx: &mut Context<Self>) {
+        let steps = match e.delta {
+            gpui::ScrollDelta::Lines(l) => {
+                self.track_wheel_acc = 0.0;
+                let y = if l.y.abs() >= l.x.abs() { l.y } else { l.x };
+                y.signum() as i32 * i32::from(y != 0.0)
+            }
+            gpui::ScrollDelta::Pixels(p) => {
+                let (x, y) = (f32::from(p.x), f32::from(p.y));
+                self.track_wheel_acc += if y.abs() >= x.abs() { y } else { x };
+                let n = (self.track_wheel_acc / TRACK_WHEEL_STEP).trunc();
+                self.track_wheel_acc -= n * TRACK_WHEEL_STEP;
+                n as i32
+            }
+        };
+        for _ in 0..steps.unsigned_abs() {
+            if self.md.is_some() {
+                let screen = self.viewport.1 * 0.9;
+                self.glide_by(if steps > 0 { screen } else { -screen }, cx);
+            } else {
+                let base = match self.track_wheel_to {
+                    Some((p, at)) if at.elapsed() < Duration::from_millis(700) => p,
+                    _ => self.current_page(),
+                };
+                // Side by side, a pair at a time (as Next page goes).
+                let lead = self.row_lead(base);
+                let last = self.page_count().saturating_sub(1);
+                let to = if steps > 0 {
+                    (self.row_partner(lead).unwrap_or(lead) + 1).min(last)
+                } else {
+                    self.row_lead(lead.saturating_sub(1))
+                };
+                self.track_wheel_to = Some((to, std::time::Instant::now()));
+                if to != base {
+                    self.go_to_page(to, cx);
+                }
+            }
+        }
+    }
+
     fn seek_x(&mut self, x: Pixels, cx: &mut Context<Self>) {
         let Some(b) = self.track.get() else { return };
         let w = f32::from(b.size.width).max(1.0);
@@ -2329,7 +2430,7 @@ impl Reader {
             generation: self.generation,
         };
         let page = ix as u32;
-        let tint = self.page_tint(cx);
+        let look = self.page_look(cx);
         // Only the reading view's renders feed the preview timing.
         let (wanted, quick): (crate::engine::Wanted, Option<bool>) = match what {
             RenderFor::Page { quick } => {
@@ -2349,8 +2450,8 @@ impl Reader {
                 .background_spawn(async move {
                     let started = std::time::Instant::now();
                     let mut r = engine.render_when(doc, req, wanted);
-                    if let (Some(t), Ok(Some(bmp))) = (tint, r.as_mut()) {
-                        t.apply(&mut bmp.bgra);
+                    if let Ok(Some(bmp)) = r.as_mut() {
+                        look.apply(&mut bmp.bgra);
                     }
                     let took = started.elapsed().as_secs_f32() * 1000.0;
                     if trace {
@@ -2472,8 +2573,15 @@ impl Reader {
             rotation: self.rotation,
         };
         // Corners scale with the page so they look the same at every zoom.
+        // Comic pages set (nearly) touching read as one strip: square, no
+        // shadow between them.
         let zoom = (ppt / PX_PER_PT_AT_100).clamp(0.5, 2.0);
-        let radius = px(st.page_corners.radius() * zoom);
+        let seamless = self.seamless();
+        let radius = px(if seamless {
+            0.0
+        } else {
+            st.page_corners.radius() * zoom
+        });
         // In a spread, the corners at the spine stay square: the pages meet there.
         let side = self.spread_side(ix);
         let pinching = self
@@ -2577,7 +2685,9 @@ impl Reader {
             .map(|d| round_outer(d, radius, side))
             // A spread casts one shadow around both pages (`page_element`):
             // a sheet's own would fall across its partner at the spine.
-            .when(!self.spread_shares_shadow(ix), |d| d.shadow(st.sheet()))
+            .when(!seamless && !self.spread_shares_shadow(ix), |d| {
+                d.shadow(st.sheet())
+            })
             .overflow_hidden()
             .relative()
             .cursor(if self.hand_on() {
@@ -2688,7 +2798,7 @@ impl Reader {
             .justify_center()
             .gap(px(SPREAD_GAP))
             .pt(px(self.sheet_top_pad(ix)))
-            .pb(px(GAP / 2.0))
+            .pb(px(self.page_gap / 2.0))
             // Zoomed wider than the window: moved sideways (sheet_bounds
             // moves the hit-testing with it).
             .when(shift != 0.0, |d| d.relative().left(px(-shift)));
@@ -2710,8 +2820,12 @@ impl Reader {
                         .flex_none()
                         .items_start()
                         .gap(px(SPREAD_GAP))
-                        .rounded(px(st.page_corners.radius() * zoom))
-                        .when(self.spread_shares_shadow(ix), |d| d.shadow(st.sheet()))
+                        .when(!self.seamless(), |d| {
+                            d.rounded(px(st.page_corners.radius() * zoom))
+                        })
+                        .when(!self.seamless() && self.spread_shares_shadow(ix), |d| {
+                            d.shadow(st.sheet())
+                        })
                         .child(left)
                         .child(right),
                 )
@@ -3034,10 +3148,10 @@ impl Reader {
         let o = self.row_overhang(self.row_lead(self.current_page()));
         self.pan_x = self.pan_x.clamp(-o, o);
         self.note_seen_pages();
-        // Page colour or theme changed: the pages are drawn again in it.
-        let tint = self.page_tint(cx);
-        if tint != self.drawn_tint {
-            self.drawn_tint = tint;
+        // Page colour, Darker text or theme changed: the pages are drawn again.
+        let look = self.page_look(cx);
+        if look != self.drawn_look {
+            self.drawn_look = look;
             self.cache.clear();
             self.generation += 1;
             cx.notify();
@@ -3124,8 +3238,10 @@ impl Reader {
             }
         }
         let inset = st.top_inset();
-        if (inset - self.top_inset).abs() > 0.5 {
+        let gap = self.wanted_page_gap(&st);
+        if (inset - self.top_inset).abs() > 0.5 || (gap - self.page_gap).abs() > 0.1 {
             self.top_inset = inset;
+            self.page_gap = gap;
             if self.status == Status::Open {
                 self.relayout(cx);
             }
@@ -3138,9 +3254,21 @@ impl Reader {
                 self.scrolled = true;
             }
             let lo = top as u64;
-            let ppt = self.px_per_pt(lo as usize);
-            let page_h = (self.page_size(lo as usize).h * ppt + GAP).max(1.0);
-            let on_screen = (self.viewport.1 / page_h).ceil() as u64 + 1;
+            // In two pages and book view a row holds two pages (the list has
+            // an item per page, the partner's empty), so rows on screen count
+            // twice: counting them as pages kept too few in the cache, and
+            // the pages on screen were drawn again and again.
+            let lead = self.row_lead(lo as usize);
+            let row_pages = [Some(lead), self.row_partner(lead)];
+            let per_row = row_pages.iter().flatten().count().max(1) as u64;
+            let row_h = row_pages
+                .iter()
+                .flatten()
+                .map(|&p| self.page_size(p).h * self.px_per_pt(p))
+                .fold(0.0, f32::max);
+            let page_h = (row_h + self.page_gap).max(1.0);
+            let rows = (self.viewport.1 / page_h).ceil() as u64 + 1;
+            let on_screen = rows * per_row;
             let hi = (lo + on_screen).min(self.page_count().saturating_sub(1) as u64);
             self.visible
                 .store((hi << 32) | lo, std::sync::atomic::Ordering::Relaxed);
@@ -3150,14 +3278,20 @@ impl Reader {
             // high-DPI screen one page is ~30 MB, and a fixed 64 MB evicted
             // pages still on screen while scrolling (they flickered as they
             // were drawn again).
-            let s = self.page_size(lo as usize);
-            let dev = ppt * window.scale_factor();
-            let page_bytes = (s.w * dev) * (s.h * dev) * 4.0;
-            // On screen, the one drawn ahead, and the one just left (so
+            let page_bytes = row_pages
+                .iter()
+                .flatten()
+                .map(|&p| {
+                    let s = self.page_size(p);
+                    let dev = self.px_per_pt(p) * window.scale_factor();
+                    (s.w * dev) * (s.h * dev) * 4.0
+                })
+                .fold(0.0, f32::max);
+            // On screen, the one drawn ahead, and the row just left (so
             // turning back never redraws). Each is a texture of tens of
             // megabytes on a large screen; a third spare one was rarely
             // shown again before it was drawn anyway.
-            let need = (page_bytes as usize).saturating_mul(on_screen as usize + 2);
+            let need = (page_bytes as usize).saturating_mul((on_screen + 1 + per_row) as usize);
             self.cache.set_budget(CACHE_BUDGET.max(need));
         }
         let page = self.current_page();
@@ -3689,7 +3823,10 @@ impl Reader {
                             return;
                         }
                         // At once when smooth scrolling is off.
-                        r.glide_by(-lines.y * WHEEL_LINE, cx);
+                        // How far a line goes: Settings › Reading ›
+                        // Smooth scrolling › Scroll distance.
+                        let line = Style::get(cx).wheel_step.line_px();
+                        r.glide_by(-lines.y * line, cx);
                         cx.stop_propagation();
                     })),
             )
@@ -3955,6 +4092,12 @@ impl Reader {
             .flex()
             .items_center()
             .cursor_pointer()
+            // The wheel moves the knob too (it took nothing before: the dock
+            // keeps the wheel from the page under it).
+            .on_scroll_wheel(cx.listener(|r, e: &ScrollWheelEvent, _, cx| {
+                r.wheel_track(e, cx);
+                cx.stop_propagation();
+            }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|r, e: &MouseDownEvent, _, cx| {

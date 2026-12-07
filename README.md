@@ -65,7 +65,7 @@ python tools/patch_gpui.py
 cargo run --release -p kitab
 ```
 
-**Unsigned builds.** The downloads on Releases aren't code-signed yet (the Microsoft Store build is). Every release lists the SHA-256 checksum of each file.
+**Unsigned builds.** The downloads on Releases aren't code-signed yet (the Microsoft Store build is). Every release lists the SHA-256 checksum of each file. [Why aren't they signed?](#why-arent-the-downloads-signed)
 
 On Windows, SmartScreen may say "Windows protected your PC": choose More info, then Run anyway.
 
@@ -360,9 +360,20 @@ python tools/check_i18n.py --new ja "日本語"  # start a new language
 
 Blank entries show in English, so a partly translated language still works. Translate a few, open a pull request, and add your name to `"@translators"` in the file. If you'd rather not use Git, open a [Translation issue](https://github.com/t21dev/kitab/issues/new?template=translation.yml). [docs/translating.md](docs/translating.md) has the details, including how to make new UI text translatable.
 
+## Why aren't the downloads signed?
+
+Code signing costs money every year: Apple charges $99 a year, and Windows certificates usually cost more. Kitab is free, so the downloads on GitHub aren't signed yet. If you'd rather be careful:
+
+- **Windows:** get it from the [Microsoft Store](https://apps.microsoft.com/detail/9P530F6TRMQ1). Microsoft signs the Store build and keeps it up to date.
+- **Any download:** check it against the SHA-256 checksums published with each release, or build it from source.
+
+Signed downloads on every platform are the plan. [Supporting the project](#support) helps pay for the certificates.
+
 ## Support
 
 This project is free and open source. If it saves you time, you can support [Team 21](https://t21.dev) on [Patreon](https://www.patreon.com/triptex). It pays for code signing, app store fees and servers. In Bangladesh? You can support in taka on [SupportKori](https://www.supportkori.com/triptex).
+
+Curious what else we make? Every Team 21 app is listed at [tools.t21.dev](https://tools.t21.dev/).
 
 ## Licence
 

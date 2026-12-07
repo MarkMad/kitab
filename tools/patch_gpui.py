@@ -671,6 +671,7 @@ struct WindowInvalidatorInner {"""),
     zed_backports()
     hand_cursor_patch()
     taskbar_patch()
+    image_pixel_patch()
     clipboard_bitmap_patch()
     x11_maximize_patch()
     print(f"patched gpui copy: {DEST}")
@@ -889,6 +890,48 @@ const KITAB_TASKBAR_ROW: bool = false;
                     }
                 }
                 unsafe { set_window_long(this.hwnd, GWL_STYLE, style.0 as isize) };"""),
+    ])
+
+
+def image_pixel_patch() -> None:
+    """Pictures pixel for pixel: `paint_image` floored a picture's origin and
+    rounded its size up, while a page is rendered to the nearest whole pixel.
+    At zooms where the page's width ends in .1 to .4 of a pixel, the bitmap
+    was one pixel narrower than its box and the GPU stretched it, softening
+    the whole page a little. A picture within a pixel of its box is drawn at
+    its own size."""
+    edit("src/window.rs", [
+        ("""            bounds: bounds
+                .map_origin(|origin| origin.floor())
+                .map_size(|size| size.ceil()),
+            content_mask,
+            corner_radii,
+            tile,
+            opacity,""",
+         """            // Kitab patch: a picture within a pixel of its box is drawn at
+            // its own size, so it lands pixel for pixel instead of being
+            // stretched by one (a page at 105 %: 1250 px in a 1250.1 px box).
+            bounds: {
+                let fit = |box_px: ScaledPixels, own: DevicePixels| {
+                    let own = ScaledPixels(own.0 as f32);
+                    if tile.padding == 0 && (box_px.0 - own.0).abs() <= 1.0 {
+                        own
+                    } else {
+                        box_px.ceil()
+                    }
+                };
+                Bounds {
+                    origin: bounds.origin.map(|c| c.floor()),
+                    size: Size {
+                        width: fit(bounds.size.width, tile.bounds.size.width),
+                        height: fit(bounds.size.height, tile.bounds.size.height),
+                    },
+                }
+            },
+            content_mask,
+            corner_radii,
+            tile,
+            opacity,"""),
     ])
 
 

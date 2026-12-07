@@ -349,6 +349,32 @@ impl Workspace {
         .detach();
     }
 
+    /// File types › Icon style: remember it, and give the file types already
+    /// set up its icons (off the UI thread).
+    pub(crate) fn set_doc_icons(
+        &mut self,
+        style: kitab_os::assoc::IconStyle,
+        cx: &mut Context<Self>,
+    ) {
+        self.change_style(&move |s: &mut Style| s.doc_icons = style, cx);
+        cx.spawn(async move |this, cx| {
+            let r = cx
+                .background_spawn(async move { kitab_os::assoc::set_icon_style(style) })
+                .await;
+            if let Err(e) = r {
+                let _ = this.update(cx, |ws, cx| {
+                    ws.toast(
+                        format!("Couldn't change the file icons: {e}"),
+                        true,
+                        None,
+                        cx,
+                    )
+                });
+            }
+        })
+        .detach();
+    }
+
     /// File types › Set up (one row): register that format only, then show
     /// the system's default-apps page so the user can pick Kitab for it.
     pub(crate) fn set_up_type(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -484,7 +510,7 @@ impl Workspace {
     /// saved at once. The library, marks and tabs aren't settings and stay.
     pub(crate) fn restore_defaults(&mut self, cx: &mut Context<Self>) {
         if self.themes.is_empty() {
-            self.themes = kitab_theme::builtin_all().unwrap_or_default();
+            self.reload_themes();
         }
         let defaults = crate::settings::Settings::default();
         let theme = self.themes.iter().find(|t| t.id == defaults.theme).cloned();
@@ -705,6 +731,51 @@ impl Workspace {
         }
     }
 
+    /// Settings › Appearance › Your own themes: make the themes folder (with
+    /// a sample to copy) and show it in the file manager.
+    pub(crate) fn open_themes_folder(&mut self, cx: &mut Context<Self>) {
+        let Some(dir) = crate::themes::dir() else {
+            return;
+        };
+        let path = dir.clone();
+        cx.spawn(async move |_, cx| {
+            let made = cx
+                .background_spawn(async move {
+                    std::fs::create_dir_all(&dir)?;
+                    let sample = dir.join("example.json.txt");
+                    if !sample.exists() {
+                        std::fs::write(&sample, crate::themes::SAMPLE)?;
+                    }
+                    std::io::Result::Ok(())
+                })
+                .await;
+            match made {
+                Ok(()) => {
+                    let _ = cx.update(|cx| cx.open_with_system(&path));
+                }
+                Err(e) => log::warn!("could not make the themes folder: {e}"),
+            }
+        })
+        .detach();
+    }
+
+    /// Settings › Appearance › Your own themes › Reload.
+    pub(crate) fn reload_themes_now(&mut self, cx: &mut Context<Self>) {
+        self.reload_themes();
+        let mine = self
+            .themes
+            .iter()
+            .filter(|t| t.id.starts_with(crate::themes::USER_PREFIX))
+            .count();
+        let text = match (mine, self.theme_problems.len()) {
+            (0, 0) => "No theme files found".to_string(),
+            (n, 0) => format!("{n} theme{} loaded", if n == 1 { "" } else { "s" }),
+            (n, bad) => format!("{n} loaded, {bad} with a problem"),
+        };
+        self.toast(text, !self.theme_problems.is_empty(), None, cx);
+        cx.notify();
+    }
+
     // ── keymap.json ──
 
     /// Read keymap.json off the UI thread and apply it if it changed since
@@ -741,6 +812,7 @@ impl Workspace {
                     Some(Ok(t)) => crate::keymap::parse(&t),
                     Some(Err(e)) => Err(e),
                 };
+                ws.keymap_user = parsed.clone();
                 match parsed {
                     Ok(user) => {
                         let errors = crate::keymap::apply(cx, &user);
@@ -761,6 +833,209 @@ impl Workspace {
                         cx,
                     ),
                 }
+            });
+        })
+        .detach();
+    }
+
+    // ── Settings › Shortcuts ──
+
+    /// The editor's search field, made once.
+    pub(crate) fn keys_search(&mut self, cx: &mut Context<Self>) {
+        if self.keys_ed.search.is_some() {
+            return;
+        }
+        let field = cx
+            .new(|cx| crate::text_field::TextField::new("", false, "Search commands or keys", cx));
+        let sub = cx.subscribe(&field, |_, field, e: &crate::text_field::FieldEvent, cx| {
+            use crate::text_field::FieldEvent;
+            match e {
+                FieldEvent::Changed => cx.notify(),
+                FieldEvent::Cancel => {
+                    field.update(cx, |f, cx| f.set_text("", cx));
+                    cx.notify();
+                }
+                FieldEvent::Submit => {}
+            }
+        });
+        self.keys_ed.search = Some((field, sub));
+    }
+
+    pub(crate) fn keys_select(&mut self, action: &'static str, cx: &mut Context<Self>) {
+        if self.keys_ed.sel != Some(action) {
+            self.keys_cancel(cx);
+        }
+        self.keys_ed.sel = Some(action);
+        cx.notify();
+    }
+
+    pub(crate) fn keys_changed_only(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.keys_ed.changed_only = on;
+        cx.notify();
+    }
+
+    /// Take the next key press for `action`, without running what it's bound to.
+    pub(crate) fn keys_record(&mut self, action: &'static str, cx: &mut Context<Self>) {
+        if self.keymap_user.is_err() {
+            return;
+        }
+        self.keys_cancel(cx);
+        let listen = std::rc::Rc::new(std::cell::Cell::new(true));
+        let this = cx.weak_entity();
+        let open = listen.clone();
+        let intercept = cx.intercept_keystrokes(move |e, _, cx| {
+            if !open.get() {
+                return;
+            }
+            cx.stop_propagation();
+            let keystroke = e.keystroke.clone();
+            let _ = this.update(cx, |ws, cx| ws.keys_got(keystroke, cx));
+        });
+        self.keys_ed.rec = Some(crate::settings_view::KeysRec {
+            action,
+            keys: None,
+            clash: Vec::new(),
+            listen,
+            intercept: Some(intercept),
+        });
+        cx.notify();
+    }
+
+    /// A key pressed while recording: give it to the command, or ask first
+    /// when another command has it.
+    fn keys_got(&mut self, keystroke: gpui::Keystroke, cx: &mut Context<Self>) {
+        use crate::keys_edit as k;
+        let Some(rec) = self.keys_ed.rec.as_mut() else {
+            return;
+        };
+        rec.listen.set(false);
+        // Dropped after this key's dispatch, not inside it.
+        if let Some(sub) = rec.intercept.take() {
+            cx.defer(move |_| drop(sub));
+        }
+        let m = keystroke.modifiers;
+        let plain = !(m.control || m.alt || m.shift || m.platform || m.function);
+        let Ok(user) = &self.keymap_user else {
+            self.keys_ed.rec = None;
+            return;
+        };
+        if plain && keystroke.key == "escape" {
+            self.keys_ed.rec = None;
+            cx.notify();
+            return;
+        }
+        let action = rec.action;
+        let Some(cmd) = k::command(action) else {
+            self.keys_ed.rec = None;
+            return;
+        };
+        let keys = k::norm(&keystroke.unparse());
+        let now = k::effective(&k::DEFAULTS, user);
+        if k::keys_of(&now, action).iter().any(|b| b.keys == keys) {
+            self.keys_ed.rec = None;
+            cx.notify();
+            return;
+        }
+        let ctx = Some(cmd.context.as_str());
+        let clash = k::clashes(&now, &keys, ctx, action);
+        if clash.is_empty() {
+            let mut user = user.clone();
+            k::add_key(&k::DEFAULTS, &mut user, &keys, ctx, action);
+            self.keys_ed.rec = None;
+            self.keys_save(user, cx);
+        } else {
+            rec.keys = Some(keys);
+            rec.clash = clash;
+        }
+        cx.notify();
+    }
+
+    /// Swap: the key the recording found leaves the other command for this one.
+    pub(crate) fn keys_swap(&mut self, cx: &mut Context<Self>) {
+        use crate::keys_edit as k;
+        let Some(rec) = self.keys_ed.rec.take() else {
+            return;
+        };
+        let (Some(keys), Ok(user), Some(cmd)) =
+            (rec.keys, &self.keymap_user, k::command(rec.action))
+        else {
+            cx.notify();
+            return;
+        };
+        let mut user = user.clone();
+        k::take_key(
+            &k::DEFAULTS,
+            &mut user,
+            &rec.clash,
+            &keys,
+            Some(cmd.context.as_str()),
+            rec.action,
+        );
+        self.keys_save(user, cx);
+        cx.notify();
+    }
+
+    /// Stop recording, keeping the keys as they were.
+    pub(crate) fn keys_cancel(&mut self, cx: &mut Context<Self>) {
+        if self.keys_ed.rec.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn keys_remove(
+        &mut self,
+        keys: String,
+        context: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let Ok(user) = &self.keymap_user else { return };
+        let mut user = user.clone();
+        crate::keys_edit::remove_key(
+            &crate::keys_edit::DEFAULTS,
+            &mut user,
+            &keys,
+            context.as_deref(),
+        );
+        self.keys_cancel(cx);
+        self.keys_save(user, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn keys_reset(&mut self, action: &'static str, cx: &mut Context<Self>) {
+        let Ok(user) = &self.keymap_user else { return };
+        let mut user = user.clone();
+        crate::keys_edit::reset(&crate::keys_edit::DEFAULTS, &mut user, action);
+        self.keys_cancel(cx);
+        self.keys_save(user, cx);
+        cx.notify();
+    }
+
+    /// Apply new keymap.json bindings now and write the file off the UI thread.
+    fn keys_save(&mut self, user: Vec<crate::keymap::UserBinding>, cx: &mut Context<Self>) {
+        let errors = crate::keymap::apply(cx, &user);
+        super::menu_bar::set_native(cx);
+        if let Some(first) = errors.first() {
+            self.toast(format!("keymap.json: {first}."), true, None, cx);
+        }
+        let text = crate::keymap::to_json(&user);
+        self.keymap_user = Ok(user);
+        let Some(path) = kitab_os::data_dir().map(|d| d.join("keymap.json")) else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let saved = cx
+                .background_spawn(async move {
+                    if let Some(dir) = path.parent() {
+                        std::fs::create_dir_all(dir)?;
+                    }
+                    std::fs::write(&path, text)?;
+                    std::fs::metadata(&path).and_then(|m| m.modified())
+                })
+                .await;
+            let _ = this.update(cx, |ws, cx| match saved {
+                // Known, so coming back to the window doesn't read it again.
+                Ok(mtime) => ws.keymap_mtime = Some(mtime),
+                Err(e) => ws.toast(format!("Couldn't save keymap.json: {e}"), true, None, cx),
             });
         })
         .detach();
@@ -811,6 +1086,16 @@ impl Workspace {
     }
 
     pub(super) fn first_update_check(&mut self, cx: &mut Context<Self>) {
+        // Read before any download empties the update folder.
+        if kitab_os::install::take_failed_update() {
+            self.toast(
+                "The last update couldn't replace every file, so Kitab will offer it again. Close other programs using Kitab's folder before you quit."
+                    .to_string(),
+                true,
+                None,
+                cx,
+            );
+        }
         self.schedule_update_check(FIRST_CHECK_AFTER, cx);
     }
 
@@ -858,7 +1143,7 @@ impl Workspace {
         let st = Style::get(cx);
         if !st.auto_update
             || kitab_os::install::supported().is_none()
-            || (!manual && r.version == st.skipped_update)
+            || (!manual && (r.version == st.skipped_update || r.version == st.auto_update_tried))
         {
             return;
         }
@@ -914,13 +1199,71 @@ impl Workspace {
         });
     }
 
-    /// Later: hide this version's pill until a newer one comes out.
+    /// Later: hide this version's pill until a newer one comes out. One
+    /// already downloading or downloaded is let go too, so it isn't installed
+    /// when Kitab quits (a download still running is dropped when it ends).
     fn skip_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let UpdateState::Available(r) = &self.system.update {
+        if let Some(r) = self.system.update.release().cloned() {
             let v = r.version.clone();
             self.change_style(&move |s: &mut Style| s.skipped_update = v.clone(), cx);
+            self.drop_staged_update(r);
         }
         self.close_update(window, cx);
+    }
+
+    /// An update downloading or downloaded goes back to only being offered:
+    /// nothing is installed when Kitab quits.
+    fn drop_staged_update(&mut self, r: kitab_os::update::Release) {
+        if matches!(
+            self.system.update,
+            UpdateState::Downloading(_) | UpdateState::Ready(_)
+        ) {
+            kitab_os::install::unstage();
+            self.system.update = UpdateState::Available(r);
+            self.system.update_auto = false;
+        }
+    }
+
+    /// Shift+I: PDFs, comics, DjVu and XPS between the colours the file has
+    /// and the page colour chosen in Settings › Reading (Dark until another
+    /// is), as SumatraPDF does. Pictures that look wrong in Dark read right
+    /// again at a key press.
+    pub(crate) fn toggle_page_colour(&mut self, cx: &mut Context<Self>) {
+        use crate::settings::PageColour;
+        let st = Style::get(cx);
+        let (now, back) = if st.page_colour == PageColour::Original {
+            let back = if st.page_colour_back == PageColour::Original {
+                PageColour::Dark
+            } else {
+                st.page_colour_back
+            };
+            (back, back)
+        } else {
+            (PageColour::Original, st.page_colour)
+        };
+        self.change_style(
+            &move |s: &mut Style| {
+                s.page_colour = now;
+                s.page_colour_back = back;
+            },
+            cx,
+        );
+        self.toast(format!("Page colour: {}", now.label()), false, None, cx);
+    }
+
+    /// Settings › About › Install updates automatically. Turned off, an
+    /// update it started by itself is let go, so it isn't installed when
+    /// Kitab quits; one asked for with Install stays.
+    pub(crate) fn toggle_auto_update(&mut self, cx: &mut Context<Self>) {
+        let on = !Style::get(cx).auto_update;
+        self.change_style(&move |s: &mut Style| s.auto_update = on, cx);
+        if !on
+            && self.system.update_auto
+            && let Some(r) = self.system.update.release().cloned()
+        {
+            self.drop_staged_update(r);
+        }
+        cx.notify();
     }
 
     /// Download: the release page in the browser, where Kitab can't
@@ -951,7 +1294,15 @@ impl Workspace {
             cx.open_url(&r.url);
             return;
         };
+        if !quiet {
+            // Asked for: no longer put off.
+            let v = r.version.clone();
+            if Style::get(cx).skipped_update == v {
+                self.change_style(&|s: &mut Style| s.skipped_update.clear(), cx);
+            }
+        }
         self.system.update = UpdateState::Downloading(r.clone());
+        self.system.update_auto = quiet;
         cx.notify();
         cx.spawn(async move |this, cx| {
             let version = r.version.clone();
@@ -959,8 +1310,34 @@ impl Workspace {
                 .background_spawn(async move { kitab_os::install::download(&version, &method) })
                 .await;
             let _ = this.update(cx, |ws, cx| {
+                // Skipped, or Install updates automatically turned off, while
+                // it downloaded: let it go rather than install it at quit.
+                let st = Style::get(cx);
+                let unwanted = !matches!(&ws.system.update, UpdateState::Downloading(d) if d.version == r.version)
+                    || st.skipped_update == r.version
+                    || (quiet && !st.auto_update);
+                if unwanted {
+                    if result.is_ok() {
+                        kitab_os::install::unstage();
+                    }
+                    if matches!(ws.system.update, UpdateState::Downloading(_)) {
+                        ws.system.update = UpdateState::Available(r);
+                    }
+                    ws.system.update_auto = false;
+                    cx.notify();
+                    return;
+                }
                 match result {
-                    Ok(_) => ws.system.update = UpdateState::Ready(r),
+                    Ok(_) => {
+                        if quiet {
+                            // Tried once by itself: if it's still offered
+                            // after a restart, it didn't go in, and it isn't
+                            // tried by itself again.
+                            let v = r.version.clone();
+                            ws.change_style(&move |s: &mut Style| s.auto_update_tried = v.clone(), cx);
+                        }
+                        ws.system.update = UpdateState::Ready(r);
+                    }
                     Err(e) => {
                         ws.system.update = UpdateState::Available(r);
                         if quiet {

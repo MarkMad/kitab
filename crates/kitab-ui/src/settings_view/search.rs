@@ -102,7 +102,7 @@ const INDEX: &[(Section, &str, &str)] = &[
     (
         Section::Reading,
         "Smooth scrolling",
-        "glide wheel mouse animation scroll inertia fluid refresh rate hz 120 144 165 fps frames",
+        "glide wheel mouse animation scroll inertia fluid refresh rate hz 120 144 165 fps frames distance speed step notch far",
     ),
     (
         Section::Reading,
@@ -142,17 +142,22 @@ const INDEX: &[(Section, &str, &str)] = &[
     (
         Section::Reading,
         "Page colour",
-        "dark mode night invert colours colors pdf comic djvu sepia theme paper eye strain",
+        "dark mode night invert colours colors pdf comic djvu sepia theme paper eye strain shift+i toggle shortcut",
     ),
     (
         Section::Reading,
         "Comics",
-        "manga right to left rtl japanese page order",
+        "manga right to left rtl japanese page order gap webtoon manhwa manhua strip seam space between pages",
     ),
     (
         Section::Home,
         "When Kitab starts",
         "startup start up launch open restore session tabs last file reopen",
+    ),
+    (
+        Section::Appearance,
+        "Your own themes",
+        "custom theme user own json file folder colours colors import reload obsidian",
     ),
     (
         Section::Appearance,
@@ -199,6 +204,11 @@ const INDEX: &[(Section, &str, &str)] = &[
     ),
     (
         Section::Reading,
+        "Darker text",
+        "darker bolder text blurry sharp crisp thin light faint letters contrast pdf xps adobe edge",
+    ),
+    (
+        Section::Reading,
         "Focus mode",
         "minimal distraction free hide tabs sidebar dock navigator full screen fullscreen taskbar whole screen",
     ),
@@ -238,6 +248,11 @@ const INDEX: &[(Section, &str, &str)] = &[
         "Default app",
         "file types associations open with pdf epub default",
     ),
+    (
+        Section::FileTypes,
+        "File icons",
+        "icon style document icons modern dark outline classic tile glyph symbol file manager explorer finder",
+    ),
     (Section::FileTypes, "Thumbnails", "explorer preview icons"),
     (
         Section::FileTypes,
@@ -247,7 +262,7 @@ const INDEX: &[(Section, &str, &str)] = &[
     (
         Section::Shortcuts,
         "Keyboard shortcuts",
-        "keys keymap hotkeys bindings",
+        "keys keymap hotkeys bindings change customise customize rebind remap conflict",
     ),
     (Section::Shortcuts, "Your own keys", "keymap custom json"),
     (
@@ -283,6 +298,11 @@ const INDEX: &[(Section, &str, &str)] = &[
     (Section::About, "Source code", "github"),
     (Section::About, "What's new", "changelog release notes"),
     (Section::About, "Report a problem", "bug issue feedback"),
+    (
+        Section::About,
+        "Support Kitab",
+        "patreon donate sponsor fund",
+    ),
     (Section::About, "Privacy policy", "telemetry privacy"),
     (Section::About, "Licence", "license agpl"),
     (

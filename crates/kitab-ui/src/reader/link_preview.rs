@@ -202,7 +202,7 @@ impl Reader {
             // Never stale: it isn't part of the page view.
             generation: u64::MAX,
         };
-        let tint = self.page_tint(cx);
+        let look = self.page_look(cx);
         let engine = self.engine.clone();
         let pad = (6.0 * window_scale) as u32;
         cx.spawn(async move |this, cx| {
@@ -216,9 +216,7 @@ impl Reader {
                         }
                     }
                     let mut bmp = engine.render(doc, req).ok().flatten()?;
-                    if let Some(t) = tint {
-                        t.apply(&mut bmp.bgra);
-                    }
+                    look.apply(&mut bmp.bgra);
                     // Only what's on the page: its blank margins go.
                     let (bgra, w, h, crop_y) =
                         match content_box(&bmp.bgra, bmp.width, bmp.height, pad) {

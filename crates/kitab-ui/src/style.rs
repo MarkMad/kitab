@@ -54,6 +54,8 @@ pub struct Style {
     pub auto_update: bool,
     /// The release put off with Later.
     pub skipped_update: String,
+    /// The release an automatic install last tried (`Settings::auto_update_tried`).
+    pub auto_update_tried: String,
     /// The scroll bar on the right of the pages.
     pub scroll_bar: bool,
     /// It shows only while the pages move, then fades out.
@@ -65,6 +67,8 @@ pub struct Style {
     /// Arrows either side of the overflowing tab strip.
     pub tab_arrows: bool,
     pub menu_bar: bool,
+    /// Settings › File types › Icon style.
+    pub doc_icons: kitab_os::assoc::IconStyle,
     pub read_aloud: crate::settings::ReadAloud,
     /// Home's layout (Settings › Home).
     pub home_layout: crate::settings::HomeLayout,
@@ -112,6 +116,10 @@ pub struct Style {
     pub next_book: bool,
     pub page_labels: bool,
     pub page_colour: crate::settings::PageColour,
+    pub page_colour_back: crate::settings::PageColour,
+    pub wheel_step: crate::settings::WheelStep,
+    pub comic_gap: u16,
+    pub darker_text: bool,
     /// The main window's last place, saved with the settings.
     pub window: Option<crate::settings::WindowPlace>,
 }
@@ -223,6 +231,7 @@ impl Style {
             update_check: s.update_check,
             auto_update: s.auto_update,
             skipped_update: s.skipped_update.clone(),
+            auto_update_tried: s.auto_update_tried.clone(),
             scroll_bar: s.scroll_bar,
             scroll_bar_fade: s.scroll_bar_fade,
             smooth_scroll: s.smooth_scroll,
@@ -230,6 +239,7 @@ impl Style {
             tab_count: s.tab_count,
             tab_arrows: s.tab_arrows,
             menu_bar: s.menu_bar,
+            doc_icons: s.doc_icons,
             read_aloud: s.read_aloud.clone(),
             home_layout: s.home_layout,
             cover_size: s.cover_size,
@@ -264,6 +274,10 @@ impl Style {
             next_book: s.next_book,
             page_labels: s.page_labels,
             page_colour: s.page_colour,
+            page_colour_back: s.page_colour_back,
+            wheel_step: s.wheel_step,
+            comic_gap: s.comic_gap,
+            darker_text: s.darker_text,
             window: s.window,
         };
         style.resolve_accent();
@@ -343,6 +357,7 @@ impl Style {
             update_check: self.update_check,
             auto_update: self.auto_update,
             skipped_update: self.skipped_update.clone(),
+            auto_update_tried: self.auto_update_tried.clone(),
             scroll_bar: self.scroll_bar,
             scroll_bar_fade: self.scroll_bar_fade,
             smooth_scroll: self.smooth_scroll,
@@ -350,6 +365,7 @@ impl Style {
             tab_count: self.tab_count,
             tab_arrows: self.tab_arrows,
             menu_bar: self.menu_bar,
+            doc_icons: self.doc_icons,
             read_aloud: self.read_aloud.clone(),
             home_layout: self.home_layout,
             cover_size: self.cover_size,
@@ -384,6 +400,10 @@ impl Style {
             next_book: self.next_book,
             page_labels: self.page_labels,
             page_colour: self.page_colour,
+            page_colour_back: self.page_colour_back,
+            wheel_step: self.wheel_step,
+            comic_gap: self.comic_gap,
+            darker_text: self.darker_text,
             window: self.window,
         }
     }

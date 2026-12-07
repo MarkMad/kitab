@@ -5,7 +5,7 @@
 //! bar). Both move continuously with the pointer instead of jumping a whole
 //! page, so a short document (two pages) scrubs as smoothly as a long one.
 
-use super::{GAP, Reader};
+use super::Reader;
 use crate::motion;
 use crate::style::Style;
 use gpui::{
@@ -45,7 +45,8 @@ pub(super) struct BarFade {
 impl Reader {
     /// Page `ix`'s height in the list: its sheet and the gaps around it.
     fn item_h(&self, ix: usize) -> f32 {
-        (self.sheet_top_pad(ix) + self.page_size(ix).h * self.px_per_pt(ix) + GAP / 2.0).max(1.0)
+        (self.sheet_top_pad(ix) + self.page_size(ix).h * self.px_per_pt(ix) + self.page_gap / 2.0)
+            .max(1.0)
     }
 
     /// The furthest the list scrolls, in pages (2.4 = 40 % into page 3):

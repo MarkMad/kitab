@@ -17,6 +17,9 @@ pub enum Piece {
     Open(Tag),
     Close(Tag),
     Break,
+    /// An `<iframe>` showing a YouTube video: its watch address. The frame
+    /// itself is dropped like any other; Kitab shows a card instead.
+    Video(String),
     Image {
         src: String,
         alt: String,
@@ -196,6 +199,12 @@ pub fn pieces(fragment: &str, swallowing: &mut Option<String>) -> Vec<(Piece, Op
             .collect::<String>()
             .to_ascii_lowercase();
         if SWALLOW.contains(&name.as_str()) {
+            if name == "iframe"
+                && !closing
+                && let Some(url) = attr(tag, "src").and_then(|s| crate::youtube_watch(&s))
+            {
+                out.push((Piece::Video(url), None));
+            }
             let self_closing = tag.trim_end().ends_with('/');
             if !closing && !self_closing {
                 *swallowing = Some(name);

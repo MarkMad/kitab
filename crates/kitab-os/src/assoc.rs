@@ -16,6 +16,114 @@
 //! default for each through Launch Services, and Remove hands PDFs, books
 //! and text back to Preview, Books and TextEdit.
 
+/// Settings › File types › Icon style (DESIGN.md § Document icons): how the
+/// files Kitab opens look in the file manager. Classic is the default and
+/// what packages install; the others come into effect where Kitab sets up
+/// its own file types ([`icon_styles_supported`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum IconStyle {
+    #[default]
+    Classic,
+    Modern,
+    Dark,
+    DarkModern,
+    Outline,
+    Tile,
+    Glyph,
+}
+
+impl IconStyle {
+    pub const ALL: [IconStyle; 7] = [
+        IconStyle::Classic,
+        IconStyle::Modern,
+        IconStyle::Dark,
+        IconStyle::DarkModern,
+        IconStyle::Outline,
+        IconStyle::Tile,
+        IconStyle::Glyph,
+    ];
+
+    /// Its id in settings and in tools/doc_icons.py.
+    pub fn id(self) -> &'static str {
+        match self {
+            IconStyle::Classic => "classic",
+            IconStyle::Modern => "modern",
+            IconStyle::Dark => "dark",
+            IconStyle::DarkModern => "dark-modern",
+            IconStyle::Outline => "outline",
+            IconStyle::Tile => "tile",
+            IconStyle::Glyph => "glyph",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.id() == id)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            IconStyle::Classic => "Classic",
+            IconStyle::Modern => "Modern",
+            IconStyle::Dark => "Dark",
+            IconStyle::DarkModern => "Dark modern",
+            IconStyle::Outline => "Outline",
+            IconStyle::Tile => "Tile",
+            IconStyle::Glyph => "Glyph",
+        }
+    }
+
+    /// How far past Classic's resource id this style's icons are in
+    /// kitab.exe (packaging/windows/kitab.rc, written by tools/make_icons.py).
+    pub fn offset(self) -> u32 {
+        100 * Self::ALL.iter().position(|s| *s == self).unwrap_or(0) as u32
+    }
+}
+
+static ICON_STYLE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// The style Set up gives file types (and Windows' relink keeps).
+pub fn icon_style() -> IconStyle {
+    let i = ICON_STYLE.load(std::sync::atomic::Ordering::Relaxed) as usize;
+    IconStyle::ALL.get(i).copied().unwrap_or_default()
+}
+
+/// Remember the style from settings, at start-up, without touching any file.
+pub fn use_icon_style(style: IconStyle) {
+    let i = IconStyle::ALL.iter().position(|s| *s == style).unwrap_or(0);
+    ICON_STYLE.store(i as u8, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether this Kitab can change its file icons: where it sets up its own
+/// file types. Not the Microsoft Store build, a Mac or a Flatpak, whose icons
+/// are fixed in the package (they have Classic).
+pub fn icon_styles_supported() -> bool {
+    if cfg!(windows) {
+        !crate::packaged()
+    } else if cfg!(target_os = "linux") {
+        std::env::var_os("FLATPAK_ID").is_none()
+    } else {
+        false
+    }
+}
+
+/// Settings › File types › Icon style: use `style` from now on, and give the
+/// file types already set up its icons at once. Slow-ish (registry or a few
+/// hundred small files): call it off the UI thread.
+pub fn set_icon_style(style: IconStyle) -> Result<(), String> {
+    use_icon_style(style);
+    if !icon_styles_supported() {
+        return Ok(());
+    }
+    #[cfg(any(windows, target_os = "linux"))]
+    {
+        imp::apply_icon_style()
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        Ok(())
+    }
+}
+
 /// A format Kitab registers: extensions, ProgID, description, icon resource id
 /// in kitab.exe (packaging/windows/kitab.rc), MIME type.
 pub struct FileType {
@@ -453,6 +561,35 @@ mod imp {
         register_types(&FILE_TYPES.iter().collect::<Vec<_>>())
     }
 
+    /// `"kitab.exe",-<id>`: the type's icon in the chosen style.
+    fn default_icon(exe: &str, t: &super::FileType) -> String {
+        format!("\"{exe}\",-{}", t.icon_id + super::icon_style().offset())
+    }
+
+    /// Give the types already set up the chosen style's icons, and tell
+    /// Explorer. Types Kitab hasn't set up are left alone.
+    pub fn apply_icon_style() -> Result<(), String> {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let exe = exe.to_string_lossy().to_string();
+        let mut changed = false;
+        for t in FILE_TYPES {
+            let classes = format!(r"Software\Classes\{}", t.prog_id);
+            if get(&format!(r"{classes}\shell\open\command"), None).is_none() {
+                continue;
+            }
+            let icon = default_icon(&exe, t);
+            if get(&format!(r"{classes}\DefaultIcon"), None).as_deref() != Some(icon.as_str()) {
+                set(&format!(r"{classes}\DefaultIcon"), None, &icon)?;
+                changed = true;
+            }
+        }
+        if changed {
+            // SAFETY: a notification with no item pointers.
+            unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
+        }
+        Ok(())
+    }
+
     /// Register Kitab for one format only (Settings › File types › Set up),
     /// with the app entry it needs.
     pub fn register_one(index: usize) -> Result<(), String> {
@@ -470,7 +607,7 @@ mod imp {
             set(
                 &format!(r"{classes}\DefaultIcon"),
                 None,
-                &format!("\"{exe}\",-{}", t.icon_id),
+                &default_icon(&exe, t),
             )?;
             set(&format!(r"{classes}\shell\open\command"), None, &open)?;
             // Explorer's Print: printed without opening a window. Not Markdown
@@ -773,7 +910,94 @@ mod imp {
             mime = true;
         }
         refresh(&home, desktop, mime);
+        apply_icon_style()
+    }
+
+    /// The icon theme folders Kitab writes document icons to, with the
+    /// drawing each takes: 0 the 16 px one, 1 the 24 px one, 2 the rest.
+    const ICON_DIRS: [(&str, usize); 9] = [
+        ("16x16", 0),
+        ("24x24", 1),
+        ("32x32", 2),
+        ("48x48", 2),
+        ("64x64", 2),
+        ("128x128", 2),
+        ("256x256", 2),
+        ("512x512", 2),
+        ("scalable", 2),
+    ];
+
+    /// The chosen style's document icons in the user's icon theme, in every
+    /// size folder so they come before a package's PNGs of the same size.
+    /// Classic where a package installed Classic already: Kitab's copies go.
+    pub fn apply_icon_style() -> Result<(), String> {
+        let Some(home) = data_home() else {
+            return Ok(());
+        };
+        let theme = home.join("icons/hicolor");
+        let style = super::icon_style();
+        let packaged = data_dirs().iter().skip(1).any(|d| {
+            d.join("icons/hicolor/48x48/mimetypes/dev.t21.kitab-pdf.png")
+                .is_file()
+        });
+        let mut changed = false;
+        for (st, ext, s16, s24, big) in crate::doc_icon_svgs::DOC_ICON_SVGS {
+            if *st != style.id() {
+                continue;
+            }
+            for (dir, which) in ICON_DIRS {
+                let path = theme.join(format!("{dir}/mimetypes/dev.t21.kitab-{ext}.svg"));
+                let ours = std::fs::read_to_string(&path)
+                    .map(|t| t.contains(WRITTEN_MARK))
+                    .ok();
+                if ours == Some(false) {
+                    continue; // someone else's file: leave it
+                }
+                if style == super::IconStyle::Classic && packaged {
+                    if ours == Some(true) {
+                        changed |= std::fs::remove_file(&path).is_ok();
+                    }
+                    continue;
+                }
+                let svg = [s16, s24, big][which];
+                let text = format!("<!-- {WRITTEN_MARK} -->\n{svg}\n");
+                if std::fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {
+                    write(&path, &text)?;
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            // Icon themes rescan when the theme folder changes.
+            touch(&theme);
+        }
         Ok(())
+    }
+
+    /// Icon themes rescan when the theme folder changes. (No icon cache:
+    /// one in the user's folder would hide icons other apps add later.)
+    fn touch(dir: &Path) {
+        let _ = std::fs::File::open(dir).and_then(|f| f.set_modified(std::time::SystemTime::now()));
+    }
+
+    /// Delete the document icons Kitab wrote (Remove).
+    fn remove_icons(home: &Path) {
+        let theme = home.join("icons/hicolor");
+        let mut gone = false;
+        for (st, ext, ..) in crate::doc_icon_svgs::DOC_ICON_SVGS {
+            if *st != "classic" {
+                continue;
+            }
+            for (dir, _) in ICON_DIRS {
+                let path = theme.join(format!("{dir}/mimetypes/dev.t21.kitab-{ext}.svg"));
+                if std::fs::read_to_string(&path).is_ok_and(|t| t.contains(WRITTEN_MARK)) {
+                    gone |= std::fs::remove_file(&path).is_ok();
+                }
+            }
+        }
+        if gone {
+            touch(&theme);
+        }
     }
 
     /// Tell the desktop about changed entries (best effort: the tools may
@@ -874,6 +1098,7 @@ mod imp {
             }
         }
         refresh(&home, gone[0], gone[2]);
+        remove_icons(&home);
     }
 
     pub const DEFAULTS_PAGE: &str = "";
@@ -1085,6 +1310,57 @@ fn command_exe(command: &str) -> Option<&str> {
         None => command.split_whitespace().next()?,
     };
     (!exe.is_empty()).then_some(exe)
+}
+
+#[cfg(test)]
+mod icon_style_tests {
+    use super::{FILE_TYPES, IconStyle};
+
+    #[test]
+    fn ids_read_back() {
+        for s in IconStyle::ALL {
+            assert_eq!(IconStyle::from_id(s.id()), Some(s));
+        }
+        assert_eq!(IconStyle::from_id(""), None);
+        assert_eq!(IconStyle::default(), IconStyle::Classic);
+    }
+
+    /// Every style has an icon in kitab.exe for every file type, where
+    /// DefaultIcon will point (kitab.rc, written by tools/make_icons.py).
+    #[test]
+    fn every_style_has_every_icon_in_kitab_exe() {
+        let rc = include_str!("../../../packaging/windows/kitab.rc");
+        for s in IconStyle::ALL {
+            for t in FILE_TYPES {
+                let id = t.icon_id + s.offset();
+                assert!(
+                    rc.lines().any(|l| l.starts_with(&format!("{id} ICON "))),
+                    "no icon {id} ({}, {:?})",
+                    t.prog_id,
+                    s
+                );
+            }
+        }
+    }
+
+    /// Linux writes one icon per format the MIME package names, in every style.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn every_style_has_every_linux_icon() {
+        let mime = crate::xdg::mime_package();
+        for s in IconStyle::ALL {
+            for name in mime.split("<icon name=\"dev.t21.kitab-").skip(1) {
+                let ext = name.split('"').next().unwrap_or_default();
+                assert!(
+                    crate::doc_icon_svgs::DOC_ICON_SVGS
+                        .iter()
+                        .any(|(st, e, ..)| *st == s.id() && *e == ext),
+                    "no {ext} icon in {}",
+                    s.id()
+                );
+            }
+        }
+    }
 }
 
 #[cfg(test)]

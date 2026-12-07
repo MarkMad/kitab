@@ -5,7 +5,7 @@
 use crate::html::{self, Piece, Tag as HtmlTag};
 use crate::model::*;
 use crate::slugify;
-use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{Alignment, CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd};
 use std::collections::HashMap;
 
 /// Containers nested deeper than this are flattened (a hostile file can nest
@@ -83,6 +83,9 @@ struct Builder {
     styles: Styles,
     links: Vec<Option<String>>,
     image: Option<(String, String)>,
+    /// `![[Note]]` (an embedded note, not a picture) open: drawn as a link
+    /// to the note, closed at the image's end.
+    embed_links: usize,
     swallow: Option<String>,
     /// Whether each container start was really opened (false past MAX_DEPTH).
     opened: Vec<bool>,
@@ -107,11 +110,14 @@ pub fn blocks(text: &str) -> MdDoc {
     options.insert(Options::ENABLE_STRIKETHROUGH);
     options.insert(Options::ENABLE_TASKLISTS);
     options.insert(Options::ENABLE_MATH);
+    // Obsidian's [[Note]], [[Note|text]], [[Note#Heading]] and ![[image.png]].
+    options.insert(Options::ENABLE_WIKILINKS);
     let mut b = Builder {
         stack: vec![Frame::Root(Vec::new())],
         styles: Styles::default(),
         links: Vec::new(),
         image: None,
+        embed_links: 0,
         swallow: None,
         opened: Vec::new(),
         footnotes: HashMap::new(),
@@ -306,7 +312,9 @@ impl Builder {
         match frame {
             Frame::Root(blocks) => self.stack.push(Frame::Root(blocks)),
             Frame::Paragraph(inl) | Frame::Implicit(inl) => {
-                if has_content(&inl) {
+                if let Some(video) = lone_video(&inl) {
+                    self.emit(video);
+                } else if has_content(&inl) {
                     self.emit(Block::Paragraph(inl));
                 }
             }
@@ -334,7 +342,10 @@ impl Builder {
                     slug,
                 });
             }
-            Frame::Quote(blocks) => self.emit(Block::Quote(blocks)),
+            Frame::Quote(blocks) => match callout(blocks) {
+                Ok(callout) => self.emit(callout),
+                Err(blocks) => self.emit(Block::Quote(blocks)),
+            },
             Frame::List(start, items) => self.emit(Block::List { start, items }),
             Frame::Item(task, mut blocks, loose) => {
                 if has_content(&loose) {
@@ -409,6 +420,23 @@ impl Builder {
         self.stack.len()
     }
 
+    /// The first line of a quote's first paragraph, when it starts `[!`
+    /// (a callout's marker) and no line has ended yet.
+    fn in_callout_header(&self) -> bool {
+        let n = self.stack.len();
+        if n < 2 {
+            return false;
+        }
+        let (Frame::Paragraph(inl), Frame::Quote(blocks)) =
+            (&self.stack[n - 1], &self.stack[n - 2])
+        else {
+            return false;
+        };
+        blocks.is_empty()
+            && !inl.iter().any(|i| matches!(i, Inline::Break))
+            && starts_with_marker(inl)
+    }
+
     fn event(&mut self, event: Event) {
         // Inside a dropped element (<script>, <svg>, …) split over several
         // inline HTML events, its text is dropped as well.
@@ -460,6 +488,12 @@ impl Builder {
                 });
             }
             Event::SoftBreak => {
+                // A callout's first line (`> [!note] Title`) is its title:
+                // keep the line end, so the title stops there.
+                if self.in_callout_header() {
+                    self.push_inline(Inline::Break);
+                    return;
+                }
                 let style = self.styles.span();
                 self.push_text(" ", style);
             }
@@ -554,12 +588,31 @@ impl Builder {
             Tag::Strikethrough => self.styles.strike += 1,
             Tag::Superscript => self.styles.sup += 1,
             Tag::Subscript => self.styles.sub += 1,
-            Tag::Link { dest_url, .. } => {
-                let dest = dest_url.to_string();
+            Tag::Link {
+                link_type,
+                dest_url,
+                ..
+            } => {
+                let dest = if matches!(link_type, LinkType::WikiLink { .. }) {
+                    wiki_target(&dest_url)
+                } else {
+                    dest_url.to_string()
+                };
                 self.links.push(html::safe_target(&dest).then_some(dest));
             }
-            Tag::Image { dest_url, .. } => {
-                self.image = Some((dest_url.to_string(), String::new()));
+            Tag::Image {
+                link_type,
+                dest_url,
+                ..
+            } => {
+                if matches!(link_type, LinkType::WikiLink { .. }) && !is_picture(&dest_url) {
+                    // ![[Another note]] embeds a note in Obsidian: a link to it here.
+                    let dest = wiki_target(&dest_url);
+                    self.links.push(html::safe_target(&dest).then_some(dest));
+                    self.embed_links += 1;
+                } else {
+                    self.image = Some((dest_url.to_string(), String::new()));
+                }
             }
             _ => {}
         }
@@ -598,6 +651,10 @@ impl Builder {
             TagEnd::Superscript => self.styles.sup = self.styles.sup.saturating_sub(1),
             TagEnd::Subscript => self.styles.sub = self.styles.sub.saturating_sub(1),
             TagEnd::Link => {
+                self.links.pop();
+            }
+            TagEnd::Image if self.image.is_none() && self.embed_links > 0 => {
+                self.embed_links -= 1;
                 self.links.pop();
             }
             TagEnd::Image => {
@@ -645,6 +702,24 @@ impl Builder {
                     }
                 }
                 Piece::Break => self.push_inline(Inline::Break),
+                Piece::Video(url) => {
+                    // Its own block, like a lone link to it.
+                    let video = Block::Video {
+                        url,
+                        title: String::new(),
+                    };
+                    if let Some(Frame::Paragraph(inl) | Frame::Implicit(inl)) =
+                        self.stack.last_mut()
+                    {
+                        let before = std::mem::take(inl);
+                        if has_content(&before) {
+                            self.emit_keep_frame(Block::Paragraph(before));
+                        }
+                        self.emit_keep_frame(video);
+                    } else {
+                        self.emit(video);
+                    }
+                }
                 Piece::Image {
                     src,
                     alt,
@@ -714,6 +789,206 @@ impl Builder {
             }
         }
     }
+}
+
+/// Whether `inl` starts with `[!` after any spaces, looking at no more than
+/// its first characters (it runs at every line end of a quote).
+fn starts_with_marker(inl: &Inlines) -> bool {
+    let mut want = "[!".chars();
+    let mut next = want.next();
+    let mut started = false;
+    for i in inl {
+        let Inline::Text { text, .. } = i else {
+            return false;
+        };
+        for c in text.chars() {
+            if !started && c.is_whitespace() {
+                continue;
+            }
+            started = true;
+            match next {
+                Some(w) if w == c => next = want.next(),
+                Some(_) => return false,
+                None => return true,
+            }
+            if next.is_none() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// The text at the start of `inl`, up to its first break or picture.
+fn leading_text(inl: &Inlines) -> String {
+    let mut out = String::new();
+    for i in inl {
+        match i {
+            Inline::Text { text, .. } => out.push_str(text),
+            _ => break,
+        }
+    }
+    out
+}
+
+/// A wikilink's target as a link Kitab follows: `Note` → `Note.md`,
+/// `Note#Heading` → `Note.md#Heading`, `#Heading` stays in this note, a name
+/// with its own extension (`paper.pdf`) is kept. Where the file really is
+/// (another folder of the vault) is found when the note opens.
+fn wiki_target(dest: &str) -> String {
+    let dest = dest.trim();
+    let (name, frag) = match dest.split_once('#') {
+        Some((n, f)) => (n.trim(), Some(f.trim())),
+        None => (dest, None),
+    };
+    let mut out = String::new();
+    if !name.is_empty() {
+        out.push_str(name);
+        let last = name.rsplit('/').next().unwrap_or(name);
+        if !last.contains('.') {
+            out.push_str(".md");
+        }
+    }
+    if let Some(f) = frag.filter(|f| !f.is_empty()) {
+        out.push('#');
+        out.push_str(f);
+    }
+    out
+}
+
+/// A file name that is a picture (`![[photo.png]]` shows it; `![[Note]]`
+/// links to the note).
+fn is_picture(dest: &str) -> bool {
+    let name = dest.split(['#', '|']).next().unwrap_or(dest);
+    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
+    matches!(
+        ext.as_deref(),
+        Some("png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg" | "avif" | "tif" | "tiff")
+    )
+}
+
+/// A paragraph that is only a YouTube link (its address, or text linked to
+/// it) or a picture of its address: a video card instead.
+fn lone_video(inl: &Inlines) -> Option<Block> {
+    let mut url: Option<&str> = None;
+    let mut title = String::new();
+    for i in inl {
+        match i {
+            Inline::Text { text, link, .. } => match link {
+                Some(l) if url.is_none_or(|u| u == l) => {
+                    url = Some(l);
+                    title.push_str(text);
+                }
+                None if text.trim().is_empty() => {}
+                _ => return None,
+            },
+            Inline::Image { src, alt, .. } if url.is_none() => {
+                url = Some(src);
+                title.push_str(alt);
+            }
+            Inline::Break => {}
+            _ => return None,
+        }
+    }
+    let url = url?;
+    let watch = crate::youtube_watch(url)?;
+    let title = title.trim();
+    // The address written out as its own text isn't a title.
+    let title = if title == url.trim() || crate::youtube_watch(title).is_some() {
+        String::new()
+    } else {
+        title.to_string()
+    };
+    Some(Block::Video { url: watch, title })
+}
+
+/// A quote whose first line is `[!kind]` (Obsidian, GitHub): a callout, with
+/// that line's rest as its title. Anything else comes back as it was.
+fn callout(mut blocks: Vec<Block>) -> Result<Block, Vec<Block>> {
+    let Some(Block::Paragraph(first)) = blocks.first() else {
+        return Err(blocks);
+    };
+    let head = leading_text(first);
+    let trimmed = head.trim_start();
+    let Some(rest) = trimmed.strip_prefix("[!") else {
+        return Err(blocks);
+    };
+    let Some(close) = rest.find(']') else {
+        return Err(blocks);
+    };
+    let kind = &rest[..close];
+    let valid = !kind.is_empty()
+        && kind.len() <= 32
+        && kind.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+        && kind
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if !valid {
+        return Err(blocks);
+    }
+    let kind = kind.to_ascii_lowercase();
+    // `[!faq]-` / `[!faq]+`: foldable in Obsidian; shown open here.
+    let after = &rest[close + 1..];
+    let after = after.strip_prefix(['+', '-']).unwrap_or(after);
+    // Bytes of the marker to take off the paragraph's front.
+    let marker = head.len() - after.len();
+    let Some(Block::Paragraph(first)) = blocks.first_mut() else {
+        return Err(blocks);
+    };
+    let mut inl = std::mem::take(first);
+    drop_front(&mut inl, marker);
+    // The title runs to the first line end; the rest is the body's first paragraph.
+    let split = inl
+        .iter()
+        .position(|i| matches!(i, Inline::Break))
+        .unwrap_or(inl.len());
+    let mut body_first: Inlines = inl.split_off(split);
+    if matches!(body_first.first(), Some(Inline::Break)) {
+        body_first.remove(0);
+    }
+    let mut title = inl;
+    trim_inlines(&mut title);
+    blocks.remove(0);
+    if has_content(&body_first) {
+        blocks.insert(0, Block::Paragraph(body_first));
+    }
+    Ok(Block::Callout {
+        kind,
+        title,
+        body: blocks,
+    })
+}
+
+/// Take `n` bytes of text off the front of `inl` (whole runs, then part of one).
+fn drop_front(inl: &mut Inlines, mut n: usize) {
+    while n > 0 {
+        let Some(Inline::Text { text, .. }) = inl.first_mut() else {
+            return;
+        };
+        if text.len() <= n {
+            n -= text.len();
+            inl.remove(0);
+        } else {
+            let cut = (n..=text.len())
+                .find(|&i| text.is_char_boundary(i))
+                .unwrap_or(text.len());
+            text.drain(..cut);
+            n = 0;
+        }
+    }
+}
+
+/// Spaces off both ends of a run of inlines (a title's).
+fn trim_inlines(inl: &mut Inlines) {
+    if let Some(Inline::Text { text, .. }) = inl.first_mut() {
+        let t = text.trim_start().to_string();
+        *text = t;
+    }
+    if let Some(Inline::Text { text, .. }) = inl.last_mut() {
+        let t = text.trim_end().to_string();
+        *text = t;
+    }
+    inl.retain(|i| !matches!(i, Inline::Text { text, .. } if text.is_empty()));
 }
 
 fn has_content(inl: &Inlines) -> bool {

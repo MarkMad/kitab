@@ -73,6 +73,15 @@ pub fn supported() -> Option<Method> {
             if cfg!(target_os = "linux") {
                 // The AppImage runtime names its own file; anything else
                 // (.deb, .rpm, .tar.gz) is the package manager's or the user's.
+                // A Kitab started by an app that runs from an AppImage
+                // inherits that app's APPIMAGE and APPDIR: only trust them
+                // when this program really runs from inside APPDIR, or the
+                // update would replace the other app's file.
+                let appdir = PathBuf::from(std::env::var_os("APPDIR")?);
+                let exe = std::env::current_exe().ok()?;
+                if !runs_from(&exe, &appdir) {
+                    return None;
+                }
                 return appimage_method(&PathBuf::from(std::env::var_os("APPIMAGE")?));
             }
             method_for(&std::env::current_exe().ok()?)
@@ -121,6 +130,14 @@ fn method_for(exe: &Path) -> Option<Method> {
     } else {
         None
     }
+}
+
+/// Whether `exe` lies inside `dir` (the AppImage's mount), compared once
+/// links are resolved.
+fn runs_from(exe: &Path, dir: &Path) -> bool {
+    let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let dir = real(dir);
+    !dir.as_os_str().is_empty() && dir.parent().is_some() && real(exe).starts_with(&dir)
 }
 
 /// Linux: the AppImage at `file`, when the new one can take its place.
@@ -228,6 +245,16 @@ pub fn download(version: &str, method: &Method) -> Result<Staged, String> {
         *s = Some((staged.clone(), false));
     }
     Ok(staged)
+}
+
+/// Forget the staged update, so it isn't installed when Kitab quits (Skip
+/// this version, or Install updates automatically turned off), and delete
+/// its download. Nothing happens when no update is staged.
+pub fn unstage() {
+    let staged = STAGED.lock().ok().and_then(|mut s| s.take());
+    if staged.is_some() {
+        let _ = std::fs::remove_dir_all(std::env::temp_dir().join("kitab-update"));
+    }
 }
 
 /// Open the new version once it's installed (Restart now), rather than only
@@ -387,11 +414,38 @@ if ($env:KITAB_RELAUNCH -eq '1') { Start-Process -FilePath $env:KITAB_EXE }";
 /// still in use (`bin\kitab.exe` in an open terminal); /E adds and replaces
 /// but never deletes, so `data\` stays; /IS /IT replace a file even when its
 /// size and time match the old one's.
+///
+/// Explorer keeps `kitab_shell.dll` loaded (thumbnails, the right-click
+/// menu), so it can't be overwritten, but Windows lets a loaded DLL be
+/// renamed: each DLL is moved aside first, as installers do, and the copies
+/// left from an earlier update are deleted once nothing holds them. If the
+/// copy still fails, `PORTABLE_FAILED` is left beside the download so Kitab
+/// says so when it next starts ([`take_failed_update`]) instead of running a
+/// half-updated folder without a word.
 const PORTABLE_HELPER: &str = "$p = Get-Process -Id $env:KITAB_PID -ErrorAction SilentlyContinue; \
 if ($p) { $p.WaitForExit(60000) | Out-Null }; \
+Get-ChildItem -LiteralPath $env:KITAB_DIR -Filter '*.kitab-old' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue; \
+Get-ChildItem -LiteralPath $env:KITAB_NEW -Filter '*.dll' -ErrorAction SilentlyContinue | ForEach-Object { \
+$old = Join-Path $env:KITAB_DIR $_.Name; \
+if (Test-Path -LiteralPath $old) { try { Rename-Item -LiteralPath $old -NewName ($_.Name + '.' + [guid]::NewGuid().ToString('N') + '.kitab-old') -ErrorAction Stop } catch {} } }; \
 & (Join-Path $env:SystemRoot 'System32\\robocopy.exe') $env:KITAB_NEW $env:KITAB_DIR /E /IS /IT /R:30 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null; \
-if ($LASTEXITCODE -lt 8) { Remove-Item -LiteralPath $env:KITAB_NEW -Recurse -Force -ErrorAction SilentlyContinue }; \
+if ($LASTEXITCODE -lt 8) { Remove-Item -LiteralPath $env:KITAB_NEW -Recurse -Force -ErrorAction SilentlyContinue } \
+else { Set-Content -LiteralPath (Join-Path (Split-Path -Parent (Split-Path -Parent $env:KITAB_NEW)) 'PORTABLE_FAILED') -Value $LASTEXITCODE -ErrorAction SilentlyContinue }; \
 if ($env:KITAB_RELAUNCH -eq '1') { Start-Process -FilePath $env:KITAB_EXE }";
+
+/// The portable update put in when Kitab last quit didn't finish copying (a
+/// file stayed in use): true once, then the note is gone. The next check
+/// offers the update again.
+pub fn take_failed_update() -> bool {
+    let note = std::env::temp_dir()
+        .join("kitab-update")
+        .join("PORTABLE_FAILED");
+    let failed = note.is_file();
+    if failed {
+        let _ = std::fs::remove_file(&note);
+    }
+    failed
+}
 
 /// AppImage helper: wait for Kitab to close, copy the new AppImage next to
 /// the old one and rename it into its place (so the old file is never half
@@ -558,6 +612,41 @@ mod tests {
         };
         assert!(asset_name("0.7.0", &appimage).starts_with("Kitab_0.7.0_"));
         assert!(asset_name("0.7.0", &appimage).ends_with(".AppImage"));
+    }
+
+    #[test]
+    fn only_the_appimage_kitab_runs_from_counts() {
+        let dir = std::env::temp_dir().join(format!("kitab-appdir-{}", std::process::id()));
+        let mount = dir.join("mount");
+        std::fs::create_dir_all(mount.join("usr/bin")).unwrap();
+        let inside = mount.join("usr/bin/kitab");
+        std::fs::write(&inside, b"").unwrap();
+        assert!(runs_from(&inside, &mount));
+        // Installed from a package, started by another AppImage's app: its
+        // APPDIR is somewhere else.
+        let elsewhere = dir.join("kitab");
+        std::fs::write(&elsewhere, b"").unwrap();
+        assert!(!runs_from(&elsewhere, &mount));
+        assert!(!runs_from(&elsewhere, Path::new("")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unstage_forgets_the_staged_update() {
+        *STAGED.lock().unwrap() = Some((
+            Staged {
+                version: "9.9.9".into(),
+                method: Method::AppImage {
+                    file: "Kitab.AppImage".into(),
+                },
+                payload: "Kitab.AppImage".into(),
+            },
+            false,
+        ));
+        unstage();
+        assert!(STAGED.lock().unwrap().is_none());
+        // Nothing staged: nothing to do.
+        unstage();
     }
 
     #[test]

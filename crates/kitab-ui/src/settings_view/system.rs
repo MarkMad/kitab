@@ -10,7 +10,7 @@ use crate::style::Style;
 use crate::tooltip::Tip;
 use gpui::{
     AnyElement, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, WeakEntity, div, prelude::FluentBuilder, px,
+    StatefulInteractiveElement, Styled, WeakEntity, div, prelude::FluentBuilder, px, svg,
 };
 use kitab_os::assoc::{FILE_TYPES, TypeStatus};
 use kitab_os::update::{REPO, Release};
@@ -30,6 +30,9 @@ pub struct SystemInfo {
     /// The update dialog is open.
     pub update_open: bool,
     pub update_serial: u64,
+    /// The update downloading or downloaded was started by Install updates
+    /// automatically, not by Install.
+    pub update_auto: bool,
     /// Clear reading history is waiting for its confirmation.
     pub confirm_clear: bool,
     /// Removing this watched folder is waiting for its confirmation.
@@ -90,7 +93,13 @@ const TYPE_IDS: [&str; 8] = [
 ];
 
 /// A secondary button for a well row ("Make default…", "Clear").
-fn button(id: &'static str, label: &str, danger: bool, st: &Style, on_click: Click) -> AnyElement {
+pub(super) fn button(
+    id: &'static str,
+    label: &str,
+    danger: bool,
+    st: &Style,
+    on_click: Click,
+) -> AnyElement {
     crate::kbd::stop_solid(div().id(id), st)
         .flex_none()
         .h(px(28.0))
@@ -114,7 +123,10 @@ fn button(id: &'static str, label: &str, danger: bool, st: &Style, on_click: Cli
 }
 
 /// Run `f` on the workspace from a click.
-fn act(ws: &WeakEntity<Workspace>, f: fn(&mut Workspace, &mut gpui::Context<Workspace>)) -> Click {
+pub(super) fn act(
+    ws: &WeakEntity<Workspace>,
+    f: fn(&mut Workspace, &mut gpui::Context<Workspace>),
+) -> Click {
     let ws = ws.clone();
     Box::new(move |_, cx| {
         let _ = ws.update(cx, f);
@@ -163,24 +175,132 @@ fn rows(items: Vec<AnyElement>) -> AnyElement {
 
 // ── Shortcuts ──
 
-/// Settings › Shortcuts' first row: keymap.json.
-pub(super) fn keymap_row(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
-    icon_row(
-        Some("keyboard"),
-        "Your own keys",
-        "keymap.json adds to these keys or changes them. Save it and come back to Kitab; it applies at once. The palette (Ctrl+K) shows the keys in force.",
-        button(
-            "keymap-edit",
-            "Edit keymap.json",
-            false,
-            st,
-            act(ws, |ws, cx| ws.edit_keymap(cx)),
-        ),
-        st,
-    )
-}
-
 // ── File types ───────────────────────────────────────────────────────────
+
+/// File types › File icons › Icon style (DESIGN.md § Document icons): a
+/// drop-down whose menu shows each style, the chosen one's icons under it.
+/// Greyed where the icons are fixed in the package (Store, Mac, Flatpak).
+fn icon_style(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
+    use kitab_os::assoc::IconStyle;
+    let can = kitab_os::assoc::icon_styles_supported();
+    let style = if can {
+        st.doc_icons
+    } else {
+        IconStyle::Classic
+    };
+    let place = if cfg!(windows) {
+        "File Explorer"
+    } else if cfg!(target_os = "macos") {
+        "Finder"
+    } else {
+        "your file manager"
+    };
+    let note = if can && cfg!(windows) {
+        "For the file types Kitab is set up for. File Explorer shows the new icons at once."
+            .to_string()
+    } else if can {
+        "For the file types Kitab is set up for. Some file managers show them only in a new window."
+            .to_string()
+    } else if cfg!(target_os = "macos") {
+        "On a Mac the icons are part of the signed app, so they stay Classic.".to_string()
+    } else {
+        let by = kitab_os::update::managed_by().unwrap_or("the package");
+        let by = if by == "Flatpak" {
+            "a Flatpak"
+        } else {
+            "the Microsoft Store version"
+        };
+        format!("The icons of {by} are part of its package, so they stay Classic.")
+    };
+    let ws2 = ws.clone();
+    let picker = crate::kbd::stop_solid(div().id("icon-style"), st)
+        .h(st.px(|m| m.control_height) + px(4.0))
+        .pl(px(3.0))
+        .pr(px(10.0))
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(8.0))
+        .rounded(st.px(|m| m.control_radius))
+        .bg(st.c(|c| c.raised))
+        .shadow(st.well())
+        .border_1()
+        .border_color(st.c(|c| c.line))
+        .text_size(st.px(|m| m.ui_text))
+        .text_color(st.c(|c| c.text))
+        .child(super::doc_icon_strip(style, 16, st))
+        .child(style.name())
+        .child(
+            svg()
+                .path(crate::icons::icon("chevron-down"))
+                .size(px(12.0))
+                .flex_none()
+                .text_color(st.c(|c| c.muted)),
+        )
+        .when(can, |d| {
+            d.cursor_pointer()
+                .hover(|d| d.bg(st.raised_hover()))
+                .on_click(move |e: &gpui::ClickEvent, window, cx| {
+                    let at = e.position();
+                    let _ = ws2.update(cx, |ws, cx| ws.icon_style_menu(at, window, cx));
+                })
+        })
+        .when(!can, |d| d.opacity(0.5));
+    let well = div()
+        .flex()
+        .flex_col()
+        .gap(px(12.0))
+        .px(px(14.0))
+        .py(px(12.0))
+        .rounded(px(12.0))
+        .bg(st.c(|c| c.panel))
+        .shadow(st.well())
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(16.0))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .child(
+                            div()
+                                .text_size(st.px(|m| m.ui_text))
+                                .text_color(st.c(|c| c.text))
+                                .child("Icon style"),
+                        )
+                        .child(div().text_size(px(12.0)).text_color(st.c(|c| c.muted)).child(format!(
+                            "How PDFs, books and the other files Kitab opens look in {place}."
+                        ))),
+                )
+                .child(picker),
+        )
+        .child(div().flex().child(super::doc_icon_strip(style, 48, st)))
+        .child(
+            div()
+                .flex()
+                .items_start()
+                .gap(px(8.0))
+                .text_size(px(12.0))
+                .text_color(st.c(|c| c.muted))
+                .when(!can, |d| {
+                    d.child(
+                        svg()
+                            .path(crate::icons::icon("info"))
+                            .size(px(14.0))
+                            .flex_none()
+                            .mt(px(1.0))
+                            .text_color(st.c(|c| c.muted)),
+                    )
+                })
+                .child(note),
+        );
+    group("File icons", None, well, st)
+}
 
 pub(super) fn file_types(ws: &WeakEntity<Workspace>, info: &SystemInfo, st: &Style) -> AnyElement {
     // Flatpak and the Microsoft Store register Kitab's file types (and, on
@@ -212,6 +332,8 @@ pub(super) fn file_types(ws: &WeakEntity<Workspace>, info: &SystemInfo, st: &Sty
         return div()
             .flex()
             .flex_col()
+            .gap(px(28.0))
+            .child(icon_style(ws, st))
             .child(group(
                 "Default app",
                 None,
@@ -305,15 +427,20 @@ pub(super) fn file_types(ws: &WeakEntity<Workspace>, info: &SystemInfo, st: &Sty
         "Kitab opens these files when you double-click them. Set up adds Kitab to your apps if it isn't there and makes it the default for that type; Set up all does every one but plain text."
     };
     let thumbs = info.types.as_ref().map(|v| v.iter().any(|s| s.thumbnails));
-    let mut col = div().flex().flex_col().gap(px(28.0)).child(group(
-        "Default app",
-        Some(note),
-        rows({
-            list.push(actions.into_any_element());
-            list
-        }),
-        st,
-    ));
+    let mut col = div()
+        .flex()
+        .flex_col()
+        .gap(px(28.0))
+        .child(icon_style(ws, st))
+        .child(group(
+            "Default app",
+            Some(note),
+            rows({
+                list.push(actions.into_any_element());
+                list
+            }),
+            st,
+        ));
     // macOS has no Quick Look extension yet, so no thumbnails there.
     if !cfg!(target_os = "macos") {
         let (about, label) = if windows {
@@ -1109,7 +1236,7 @@ pub(super) fn about(ws: &WeakEntity<Workspace>, info: &SystemInfo, st: &Style) -
                         "update-install-auto",
                         st.auto_update,
                         st,
-                        change(ws, |s: &mut Style| s.auto_update = !s.auto_update),
+                        act(ws, |ws, cx| ws.toggle_auto_update(cx)),
                     ),
                     st,
                 )
@@ -1125,6 +1252,7 @@ pub(super) fn about(ws: &WeakEntity<Workspace>, info: &SystemInfo, st: &Style) -
                 link("about-repo", "brand/github", "Source code", "github.com/t21dev/kitab", REPO.to_string()),
                 link("about-changes", "history", "What's new", "The changelog for every version.", format!("{REPO}/blob/main/CHANGELOG.md")),
                 link("about-issue", "brand/github", "Report a problem", "Opens a new issue on GitHub.", kitab_os::update::NEW_ISSUE.to_string()),
+                link("about-support", "heart", "Support Kitab", "Kitab is free. Patreon helps pay for code signing and app store fees.", kitab_os::update::SUPPORT.to_string()),
                 link("about-privacy", "shield", "Privacy policy", "No telemetry; your files stay on your computer.", format!("{REPO}/blob/main/PRIVACY.md")),
                 link("about-licence", "scale", "Licence", "GNU Affero General Public License 3.0 or later.", format!("{REPO}/blob/main/LICENSE")),
                 link("about-notice", "file", "Third-party notices", "MuPDF, GPUI, fonts and the other parts Kitab is built from.", format!("{REPO}/blob/main/NOTICE")),

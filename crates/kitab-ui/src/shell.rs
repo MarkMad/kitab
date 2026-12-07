@@ -127,8 +127,10 @@ pub struct Workspace {
     /// Focus mode with the sidebar called back (Ctrl+B or the corner
     /// button); focus mode itself stays on.
     focus_sidebar: bool,
-    /// Built-in themes, parsed when Settings first opens.
+    /// Built-in and user themes, read when Settings opens.
     themes: Vec<Theme>,
+    /// User theme files that couldn't be used, and why (Settings shows them).
+    theme_problems: Vec<String>,
     closed: Vec<PathBuf>,
     /// The sidebar is sliding shut; it leaves the layout when that ends.
     sidebar_closing: bool,
@@ -200,6 +202,12 @@ pub struct Workspace {
     tab_glide: Option<(f32, Option<std::time::Instant>)>,
     /// Minimal mode: the pointer is at the top edge, so the window buttons show.
     peek: bool,
+    /// Focus mode: when the pointer last moved. Still for `FOCUS_POINTER_IDLE`,
+    /// the pointer and the corner buttons hide until it moves again.
+    pointer_moved: std::time::Instant,
+    /// A timer is waiting to look whether the pointer has gone still (one at
+    /// a time, however often the pointer moves).
+    pointer_timer: bool,
     /// What the sidebar shows for the document: contents or marks.
     side_pane: SidePane,
     /// Settings › File types, Advanced and About, and the update check.
@@ -208,6 +216,10 @@ pub struct Workspace {
     palette: Option<palette_ui::Palette>,
     /// keymap.json's modified time when last read.
     keymap_mtime: Option<std::time::SystemTime>,
+    /// keymap.json as last read (or its mistake), for Settings › Shortcuts.
+    keymap_user: Result<Vec<crate::keymap::UserBinding>, String>,
+    /// Settings › Shortcuts' editor.
+    keys_ed: crate::settings_view::KeysEd,
     /// The window was full screen before presenting (it stays so after).
     was_fullscreen: bool,
     /// Focus mode put the window full screen, so leaving it goes back
@@ -342,6 +354,7 @@ impl Workspace {
             tab_ghost_serial: 0,
             welcome_pending: false,
             themes: Vec::new(),
+            theme_problems: Vec::new(),
             closed: Vec::new(),
             sidebar_closing: false,
             sidebar_serial: 0,
@@ -376,9 +389,13 @@ impl Workspace {
             tab_snap: None,
             tab_glide: None,
             peek: false,
+            pointer_moved: std::time::Instant::now(),
+            pointer_timer: false,
             system: SystemInfo::default(),
             palette: None,
             keymap_mtime: None,
+            keymap_user: Ok(Vec::new()),
+            keys_ed: Default::default(),
             was_fullscreen: false,
             focus_fullscreen: false,
             present_carried: false,
@@ -1171,15 +1188,21 @@ impl Workspace {
     }
 
     fn cycle_theme(&mut self, cx: &mut Context<Self>) {
-        let ids = kitab_theme::BUILTIN_IDS;
+        self.reload_themes();
         let current = Style::get(cx).theme.id.clone();
-        let next = ids
+        let next = self
+            .themes
             .iter()
-            .position(|id| *id == current)
-            .map_or(0, |i| (i + 1) % ids.len());
-        if let Ok(theme) = kitab_theme::builtin(ids[next]) {
+            .position(|t| t.id == current)
+            .map_or(0, |i| (i + 1) % self.themes.len().max(1));
+        if let Some(theme) = self.themes.get(next).cloned() {
             self.change_style(&move |s: &mut Style| s.set_theme(theme.clone()), cx);
         }
+    }
+
+    /// Read the built-in and user themes again (a few small files).
+    pub(crate) fn reload_themes(&mut self) {
+        (self.themes, self.theme_problems) = crate::themes::all();
     }
 
     fn active_reader(&self) -> Option<&Entity<Reader>> {
@@ -1441,6 +1464,9 @@ const TAB_GLIDE_TIME: f32 = 0.07;
 /// How far a line of the mouse wheel moves the tab strip, in pixels (a
 /// notch, usually three lines, is about a tab).
 const TAB_WHEEL_LINE: f32 = 40.0;
+/// Focus mode: how long the pointer rests before it and the corner buttons
+/// hide (as in presentation mode).
+const FOCUS_POINTER_IDLE: Duration = Duration::from_secs(2);
 
 /// The width of each arrow beside an overflowing tab strip.
 const TAB_ARROW_W: f32 = 22.0;
@@ -3137,10 +3163,46 @@ impl Workspace {
     /// Tabs in the sidebar: a transparent strip over the top of the page area
     /// to drag the window, with the window buttons (and, when the sidebar is
     /// closed, the sidebar and Home buttons).
+    /// The pointer moved in focus mode: show it and the corner buttons again,
+    /// and look once it could have gone still.
+    fn note_pointer(&mut self, cx: &mut Context<Self>) {
+        let was_resting = self.pointer_moved.elapsed() >= FOCUS_POINTER_IDLE;
+        self.pointer_moved = std::time::Instant::now();
+        if was_resting {
+            cx.notify();
+        }
+        if !self.pointer_timer {
+            self.pointer_timer = true;
+            self.look_for_rest(FOCUS_POINTER_IDLE, cx);
+        }
+    }
+
+    /// After `after`, hide the pointer if it hasn't moved since; if it has,
+    /// wait out the rest of the time from its last move.
+    fn look_for_rest(&mut self, after: Duration, cx: &mut Context<Self>) {
+        let timer = cx.background_executor().timer(after);
+        cx.spawn(async move |this, cx| {
+            timer.await;
+            let _ = this.update(cx, |ws, cx| {
+                let still = ws.pointer_moved.elapsed();
+                if still >= FOCUS_POINTER_IDLE {
+                    ws.pointer_timer = false;
+                    if Style::get(cx).minimal {
+                        cx.notify();
+                    }
+                } else {
+                    ws.look_for_rest(FOCUS_POINTER_IDLE - still, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Focus mode's way back, in the bottom-right corner: the sidebar
     /// (contents and bookmarks) and Exit focus mode. Faint until pointed at,
     /// so it doesn't pull the eye while reading.
-    fn focus_corner(&self, st: &Style, cx: &mut Context<Self>) -> AnyElement {
+    /// `resting`: the pointer is still, so the corner fades out of the way.
+    fn focus_corner(&self, st: &Style, resting: bool, cx: &mut Context<Self>) -> AnyElement {
         div()
             .id("focus-corner")
             .absolute()
@@ -3153,7 +3215,7 @@ impl Workspace {
             .rounded(px(10.0))
             .bg(st.c(|c| c.raised))
             .shadow(st.float())
-            .opacity(0.55)
+            .opacity(if resting { 0.0 } else { 0.55 })
             .hover(|d| d.opacity(1.0))
             .child(
                 icon_button("focus-sidebar", "sidebar", self.focus_sidebar, st)
@@ -4222,14 +4284,36 @@ impl Workspace {
             // minimal mode they show only while the pointer is at the top edge.
             let peeking = !st.minimal || self.peek;
             let strip = self.top_strip(&st, cx);
-            let corner = st.minimal.then(|| self.focus_corner(&st, cx));
+            // Focus mode with the pointer resting: no pointer over the page
+            // and no corner buttons, only the page. Moving it brings both back.
+            let resting = st.minimal
+                && !self.peek
+                && !self.focus_sidebar
+                && self.pointer_moved.elapsed() >= FOCUS_POINTER_IDLE;
+            let corner = st.minimal.then(|| self.focus_corner(&st, resting, cx));
             div()
                 .flex()
                 .flex_1()
                 .min_h_0()
                 .relative()
+                .when(st.minimal, |d| {
+                    d.on_mouse_move(
+                        cx.listener(|ws, _: &gpui::MouseMoveEvent, _, cx| ws.note_pointer(cx)),
+                    )
+                })
                 .child(body)
                 .children(corner)
+                // Over everything, the hidden pointer; it takes no clicks
+                // or hovers from what's under it.
+                .when(resting, |d| {
+                    d.child(
+                        div()
+                            .id("resting-pointer")
+                            .absolute()
+                            .inset_0()
+                            .cursor(gpui::CursorStyle::None),
+                    )
+                })
                 .when(peeking, |d| {
                     d.child(
                         div()
@@ -4393,6 +4477,7 @@ impl Workspace {
             .on_action(cx.listener(|ws, _: &MoveTabRight, _, cx| ws.move_active_tab(1, cx)))
             .on_action(cx.listener(|ws, _: &ShowHome, window, cx| ws.show_home(window, cx)))
             .on_action(cx.listener(|ws, _: &ToggleSidebar, _, cx| ws.toggle_sidebar(cx)))
+            .on_action(cx.listener(|ws, _: &TogglePageColour, _, cx| ws.toggle_page_colour(cx)))
             .on_action(cx.listener(|ws, _: &ToggleFileInfo, _, cx| {
                 // Show or hide the status bar, remembered across launches
                 // (settings.json `file_info_chip`).
@@ -4711,7 +4796,7 @@ impl Workspace {
         if st.theme.id == want {
             return;
         }
-        if let Ok(theme) = kitab_theme::builtin(&want) {
+        if let Some(theme) = crate::themes::find(&want) {
             self.change_style(&move |s: &mut Style| s.set_theme(theme.clone()), cx);
         }
     }
@@ -4806,6 +4891,8 @@ impl Workspace {
         }
         self.peek = false;
         self.focus_sidebar = false;
+        // Shown when focus mode starts, then hidden once the pointer rests.
+        self.note_pointer(cx);
         if entering {
             // The way out isn't on screen any more: say it once.
             self.toast("Focus mode. Press Esc or F11 to leave.", false, None, cx);
@@ -4900,9 +4987,8 @@ impl Workspace {
     }
 
     pub(crate) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.themes.is_empty() {
-            self.themes = kitab_theme::builtin_all().unwrap_or_default();
-        }
+        // Read each time, so a theme file just added or fixed shows.
+        self.reload_themes();
         self.menu = None;
         self.menu_closing = None;
         self.settings = Some(self.settings_section);
@@ -4913,6 +4999,7 @@ impl Workspace {
         self.load_system_info(self.settings_section, cx);
         window.focus(&self.overlay_focus);
         self.new_settings_search(window, cx);
+        self.keys_search(cx);
         cx.notify();
     }
 
@@ -4981,6 +5068,7 @@ impl Workspace {
     }
 
     pub(crate) fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.keys_cancel(cx);
         if let Some(section) = self.settings.take() {
             if Style::get(cx).animations {
                 self.settings_closing = Some(section);
@@ -5055,6 +5143,11 @@ impl Workspace {
         self.settings_section = section;
         if self.settings.is_some() {
             self.settings = Some(section);
+        }
+        if section == Section::Shortcuts {
+            self.keys_search(cx);
+        } else {
+            self.keys_cancel(cx);
         }
         self.system.confirm_clear = false;
         self.system.confirm_unwatch = None;
@@ -5203,7 +5296,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if self.themes.is_empty() {
-            self.themes = kitab_theme::builtin_all().unwrap_or_default();
+            self.reload_themes();
         }
         let vp = window.viewport_size();
         let st = Style::get(cx).clone();
@@ -6244,6 +6337,29 @@ impl Workspace {
         self.open_menu(at, false, 240.0, items, window, cx);
     }
 
+    /// Settings › File types › Icon style: each style, its icons beside it.
+    pub(crate) fn icon_style_menu(
+        &mut self,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use kitab_os::assoc::IconStyle;
+        let current = Style::get(cx).doc_icons;
+        let items = IconStyle::ALL
+            .into_iter()
+            .map(|s| {
+                MenuItem::new(
+                    s.name(),
+                    self.on_ws(cx, move |ws, _, cx| ws.set_doc_icons(s, cx)),
+                )
+                .checked(current == s)
+                .trail(move |st, _| crate::settings_view::doc_icon_strip(s, 24, st))
+            })
+            .collect();
+        self.open_menu(at, false, 300.0, items, window, cx);
+    }
+
     /// The toolbar editor's +: every tool not on `bar`, by group, saying
     /// where it is now. Picking one puts it at the end of `bar`.
     pub(crate) fn toolbar_add_menu(
@@ -7062,6 +7178,7 @@ impl Workspace {
                 section,
                 st,
                 &self.themes,
+                &self.theme_problems,
                 &self.hex,
                 &self.system,
                 self.settings_search.as_ref().map(|(f, _)| f),
@@ -7073,6 +7190,16 @@ impl Workspace {
                 &self.settings_scroll,
                 self.settings_found.clone(),
                 self.toolbar_sel,
+                crate::settings_view::KeysView {
+                    ed: &self.keys_ed,
+                    user: &self.keymap_user,
+                    query: self
+                        .keys_ed
+                        .search
+                        .as_ref()
+                        .map(|(f, _)| f.read(cx).text())
+                        .unwrap_or_default(),
+                },
                 window,
             ));
             let (scrim, panel) = if closing {

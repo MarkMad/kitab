@@ -173,6 +173,44 @@ pub enum PageColour {
     Theme,
 }
 
+/// The gap between comic pages unless changed, the same as other documents'.
+pub const COMIC_GAP_DEFAULT: u16 = 22;
+/// The widest gap the Comics setting offers.
+pub const COMIC_GAP_MAX: u16 = 40;
+
+/// How far a notch of the mouse wheel scrolls the pages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WheelStep {
+    Shorter,
+    Short,
+    #[default]
+    Normal,
+    Long,
+}
+
+impl WheelStep {
+    pub const ALL: [WheelStep; 4] = [Self::Shorter, Self::Short, Self::Normal, Self::Long];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Shorter => "Shorter",
+            Self::Short => "Short",
+            Self::Normal => "Normal",
+            Self::Long => "Long",
+        }
+    }
+    /// Pixels a line of the wheel scrolls (a notch is usually three lines).
+    /// Normal is about 100 px a notch, as a web browser scrolls.
+    pub fn line_px(self) -> f32 {
+        match self {
+            Self::Shorter => 16.0,
+            Self::Short => 24.0,
+            Self::Normal => 33.0,
+            Self::Long => 50.0,
+        }
+    }
+}
+
 /// What the tab bar's + does (Settings › Appearance › Tabs).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -733,7 +771,8 @@ pub struct WindowPlace {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
-    /// A built-in theme id (`kitab_theme::BUILTIN_IDS`).
+    /// A built-in theme id (`kitab_theme::BUILTIN_IDS`) or a user theme's
+    /// (`user:` and its file name, crate::themes).
     pub theme: String,
     pub density: Density,
     /// A preset or a custom colour; adjusted per theme for contrast.
@@ -790,6 +829,11 @@ pub struct Settings {
     pub auto_update: bool,
     /// A release the user put off with Later; its pill stays hidden.
     pub skipped_update: String,
+    /// The release Install updates automatically last tried to install. Still
+    /// offered on a later start, it didn't go in (Windows' permission prompt
+    /// refused, the install failed): then it isn't tried by itself again, so
+    /// it doesn't ask at every quit. Install or Check now still try.
+    pub auto_update_tried: String,
     /// The scroll bar along the right of the pages (Settings › Reading).
     pub scroll_bar: bool,
     /// The scroll bar shows only while the pages move (or the pointer is on
@@ -811,6 +855,9 @@ pub struct Settings {
     /// File, Edit, View, Go, Tools and Help under the title bar
     /// (Settings › Appearance). Off unless asked for.
     pub menu_bar: bool,
+    /// How the files Kitab opens look in the file manager (Settings › File
+    /// types). Classic unless changed.
+    pub doc_icons: kitab_os::assoc::IconStyle,
     /// Read aloud's voice, speed and tone (Settings › Reading).
     pub read_aloud: ReadAloud,
     /// Home: covers or a list, the covers' size, and what's above them.
@@ -884,6 +931,17 @@ pub struct Settings {
     /// numbers, where it has them.
     pub page_labels: bool,
     pub page_colour: PageColour,
+    /// The colour Toggle page colour (Shift+I) turns back to from "As the
+    /// file has them": the last other one chosen.
+    pub page_colour_back: PageColour,
+    /// How far a notch of the mouse wheel scrolls the pages (Settings ›
+    /// Reading › Smooth scrolling).
+    pub wheel_step: WheelStep,
+    /// Pixels between the pages of a comic (Settings › Reading › Comics),
+    /// so webtoon strips can read as one image. PDFs and the rest keep theirs.
+    pub comic_gap: u16,
+    /// Settings › Reading › Darker text (PDF and XPS), off by default.
+    pub darker_text: bool,
     /// The main window's last place (none before the first close).
     pub window: Option<WindowPlace>,
 }
@@ -964,6 +1022,7 @@ impl Default for Settings {
             update_check: true,
             auto_update: true,
             skipped_update: String::new(),
+            auto_update_tried: String::new(),
             scroll_bar: true,
             scroll_bar_fade: false,
             smooth_scroll: true,
@@ -971,6 +1030,7 @@ impl Default for Settings {
             tab_count: false,
             tab_arrows: true,
             menu_bar: false,
+            doc_icons: kitab_os::assoc::IconStyle::Classic,
             read_aloud: ReadAloud::default(),
             home_layout: HomeLayout::Covers,
             cover_size: CoverSize::Medium,
@@ -1005,6 +1065,10 @@ impl Default for Settings {
             next_book: true,
             page_labels: true,
             page_colour: PageColour::Original,
+            page_colour_back: PageColour::Dark,
+            wheel_step: WheelStep::Normal,
+            comic_gap: COMIC_GAP_DEFAULT,
+            darker_text: false,
             window: None,
         }
     }
@@ -1058,6 +1122,7 @@ struct File {
     check_for_updates: bool,
     install_updates: bool,
     skipped_update: String,
+    auto_update_tried: String,
     scroll_bar: bool,
     scroll_bar_fade: bool,
     smooth_scroll: bool,
@@ -1065,6 +1130,8 @@ struct File {
     tab_count: bool,
     tab_arrows: bool,
     menu_bar: bool,
+    /// An `IconStyle` id; "" (older files) is Classic.
+    doc_icons: String,
     read_aloud: ReadAloud,
     home_layout: HomeLayout,
     cover_size: CoverSize,
@@ -1107,12 +1174,17 @@ struct File {
     next_book: bool,
     page_labels: bool,
     page_colour: PageColour,
+    page_colour_back: PageColour,
+    wheel_step: WheelStep,
+    comic_gap: u16,
+    /// Newer than 1.12.0: an older Kitab ignores it.
+    darker_text: bool,
     window: Option<WindowPlace>,
 }
 
-/// A built-in theme id, or `fallback` for one Kitab doesn't have.
+/// A built-in or user theme id, or `fallback` for one Kitab can't have.
 fn theme_id(id: String, fallback: &str) -> String {
-    if kitab_theme::BUILTIN_IDS.contains(&id.as_str()) {
+    if crate::themes::is_known_id(&id) {
         id
     } else {
         fallback.into()
@@ -1209,6 +1281,7 @@ impl From<Settings> for File {
             check_for_updates: s.update_check,
             install_updates: s.auto_update,
             skipped_update: s.skipped_update,
+            auto_update_tried: s.auto_update_tried,
             scroll_bar: s.scroll_bar,
             scroll_bar_fade: s.scroll_bar_fade,
             smooth_scroll: s.smooth_scroll,
@@ -1216,6 +1289,7 @@ impl From<Settings> for File {
             tab_count: s.tab_count,
             tab_arrows: s.tab_arrows,
             menu_bar: s.menu_bar,
+            doc_icons: s.doc_icons.id().to_string(),
             read_aloud: s.read_aloud,
             home_layout: s.home_layout,
             cover_size: s.cover_size,
@@ -1250,6 +1324,10 @@ impl From<Settings> for File {
             next_book: s.next_book,
             page_labels: s.page_labels,
             page_colour: s.page_colour,
+            page_colour_back: s.page_colour_back,
+            wheel_step: s.wheel_step,
+            comic_gap: s.comic_gap,
+            darker_text: s.darker_text,
             window: s.window,
         }
     }
@@ -1261,7 +1339,7 @@ impl Settings {
     /// settings (PLAN.md §3.6).
     pub fn from_json(text: &str) -> Result<Self, String> {
         let f: File = serde_json::from_str(text).map_err(|e| e.to_string())?;
-        let theme = if kitab_theme::BUILTIN_IDS.contains(&f.theme.as_str()) {
+        let theme = if crate::themes::is_known_id(&f.theme) {
             f.theme
         } else {
             Settings::default().theme
@@ -1299,6 +1377,7 @@ impl Settings {
             update_check: f.check_for_updates,
             auto_update: f.install_updates,
             skipped_update: f.skipped_update.chars().take(32).collect(),
+            auto_update_tried: f.auto_update_tried.chars().take(32).collect(),
             scroll_bar: f.scroll_bar,
             scroll_bar_fade: f.scroll_bar_fade,
             smooth_scroll: f.smooth_scroll,
@@ -1306,6 +1385,7 @@ impl Settings {
             tab_count: f.tab_count,
             tab_arrows: f.tab_arrows,
             menu_bar: f.menu_bar,
+            doc_icons: kitab_os::assoc::IconStyle::from_id(&f.doc_icons).unwrap_or_default(),
             read_aloud: f.read_aloud.clamped(),
             home_layout: f.home_layout,
             cover_size: f.cover_size,
@@ -1373,6 +1453,14 @@ impl Settings {
             next_book: f.next_book,
             page_labels: f.page_labels,
             page_colour: f.page_colour,
+            page_colour_back: if f.page_colour_back == PageColour::Original {
+                PageColour::Dark
+            } else {
+                f.page_colour_back
+            },
+            wheel_step: f.wheel_step,
+            comic_gap: f.comic_gap.min(COMIC_GAP_MAX),
+            darker_text: f.darker_text,
             window: f.window,
         })
     }
@@ -1457,6 +1545,7 @@ mod tests {
             update_check: false,
             auto_update: false,
             skipped_update: "0.2.0".into(),
+            auto_update_tried: "0.3.0".into(),
             scroll_bar: false,
             scroll_bar_fade: true,
             smooth_scroll: false,
@@ -1464,6 +1553,7 @@ mod tests {
             tab_count: true,
             tab_arrows: false,
             menu_bar: true,
+            doc_icons: kitab_os::assoc::IconStyle::DarkModern,
             read_aloud: ReadAloud {
                 voice: "MSTTS_V110_enUS_ZiraM".into(),
                 voice_name: "Microsoft Zira".into(),
@@ -1504,6 +1594,10 @@ mod tests {
             next_book: false,
             page_labels: false,
             page_colour: PageColour::Dark,
+            page_colour_back: PageColour::Grey,
+            wheel_step: WheelStep::Short,
+            comic_gap: 0,
+            darker_text: true,
             window: Some(WindowPlace {
                 x: 40.0,
                 y: 30.0,

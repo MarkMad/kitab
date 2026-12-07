@@ -58,6 +58,8 @@ actions!(
         // Markdown's typeface: System, Serif, Mono, round.
         CycleMdFace,
         ToggleFileInfo,
+        // Page colour: as the file has them, and back to the one chosen.
+        TogglePageColour,
         MarkupUndo,
         MarkupRedo,
         SaveMarks,
@@ -174,10 +176,12 @@ fn key<A: Action>(keys: &str, action: A, context: Option<&str>) -> KeyBinding {
     }
 }
 
-pub fn bind_default_keys(cx: &mut App) {
+/// The default key for every command, before keymap.json (Settings ›
+/// Shortcuts reads them to show each command's default and Reset).
+pub fn default_bindings() -> Vec<KeyBinding> {
     let r = Some(READER);
     let w = Some(WORKSPACE);
-    cx.bind_keys([
+    vec![
         // Files and tabs
         key("ctrl-o", OpenFile, w),
         key("ctrl-w", CloseTab, w),
@@ -281,12 +285,18 @@ pub fn bind_default_keys(cx: &mut App) {
         key("ctrl-6", SinglePage, r),
         key("ctrl-7", TwoPages, r),
         key("ctrl-8", BookView, r),
+        // SumatraPDF's key for the same.
+        key("shift-i", TogglePageColour, r),
         key("ctrl-shift--", RotateLeft, r),
         key("ctrl-shift-=", RotateRight, r),
         // Password prompt
         key("enter", SubmitPassword, Some(PROMPT)),
         key("escape", DismissPrompt, Some(PROMPT)),
-    ]);
+    ]
+}
+
+pub fn bind_default_keys(cx: &mut App) {
+    cx.bind_keys(default_bindings());
     // Inside the find field these keys type (or move nothing): unbind the
     // reader's page keys there.
     let typing = Some(FIND_BAR);
@@ -299,6 +309,7 @@ pub fn bind_default_keys(cx: &mut App) {
             "/",
             "space",
             "shift-space",
+            "shift-i",
             "left",
             "right",
             "home",
@@ -318,6 +329,7 @@ pub fn bind_default_keys(cx: &mut App) {
             "/",
             "space",
             "shift-space",
+            "shift-i",
             "left",
             "right",
             "up",
@@ -346,6 +358,7 @@ pub fn bind_default_keys(cx: &mut App) {
     let hex = Some(MARKUP_HEX);
     let mut keys: Vec<String> = ('a'..='z').chain('0'..='9').map(String::from).collect();
     keys.extend(('a'..='f').map(|c| format!("shift-{c}")));
+    keys.push("shift-i".into());
     keys.extend(
         [
             "space",

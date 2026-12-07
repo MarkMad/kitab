@@ -7,6 +7,62 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.20.0] - 2026-12-07
+
+Your own themes; callouts, wikilinks and YouTube video cards in Markdown; new reading settings; and fixes for updates, blurry pages and flicker in two-page view.
+
+### Added
+- **Support Kitab** in Settings › About: a link to Kitab's Patreon, which helps pay for code signing and app store fees.
+- **Scroll distance** (Settings › Reading › Smooth scrolling): how far a notch of the mouse wheel moves the pages, from Shorter to Long (#56).
+- **Shift+I switches the page colour** of a PDF, comic, DjVu or XPS file between the colours the file has and the page colour chosen in Settings › Reading (Dark until you choose another). It is in the View menu and the command palette too (#55).
+- **Gap between pages for comics** (Settings › Reading › Comics): None, Hairline, Small, Normal or Wide. With None or Hairline the pages lose their rounded corners and shadow, so a webtoon reads as one strip (#59).
+- **Callouts in Markdown**: Obsidian's and GitHub's `> [!note]`, `> [!tip] A title`, `> [!warning]` and the rest are drawn as tinted boxes with an icon and a title. Folding ones (`[!faq]-`) are shown open.
+- **YouTube videos as video cards**: a YouTube link on a line of its own, a picture of one, or an `<iframe>` embed shows as a player-style card that plays it in your browser, from its start time. Nothing is loaded from YouTube while you read.
+- **Wikilinks**: `[[Note]]`, `[[Note#Heading|its text]]` and `![[picture.png]]` work, and a note or picture that isn't next to the file is found by name in the vault (the nearest folder above with `.obsidian`, else the note's folder and those below it).
+- **Your own themes** (Settings › Appearance): JSON files in the `themes` folder of Kitab's data folder show after the built-in themes, and any colour a file leaves out comes from a built-in theme. Open folder makes the folder with a sample to copy, Reload reads it again, and a file with a mistake is named with what's wrong instead of being loaded. [docs/THEMES.md](docs/THEMES.md) describes the file.
+
+### Changed
+- **Focus mode hides the pointer and the corner buttons** after two seconds without moving the mouse; moving it brings them back (#54).
+
+### Fixed
+- **Turning off automatic updates, or skipping a version, lets the update go.** An update Kitab downloaded by itself is no longer installed when you quit once you've turned Install updates automatically off or skipped that version: it goes back to being offered. Skip works while an update downloads or waits for a restart too (#49, #50).
+- **No permission prompt at every quit after refusing an update** on an installed Windows build: an automatic install that didn't go in isn't tried by itself again. Install from the update pill still installs it (#52).
+- **The portable Windows build updates even while a DLL is in use**: files Windows holds are moved aside first, and if an update still can't replace every file, Kitab says so at the next start and offers it again (#51).
+- **Linux: only an AppImage updates itself.** Kitab checks that it is really running from the AppImage before replacing it, so a build run some other way with `APPIMAGE` set leaves it alone (#48).
+- **Pages are sharp at every zoom.** The rendered page now matches its box to the pixel, so Fit page and in-between zoom levels no longer show a slightly stretched, soft page (#42).
+- **No flicker in two-page view.** With two pages on screen, Kitab kept fewer rendered pages than it needed and drew them again and again, so a page flashed blank, then soft, then sharp (#58).
+
+## [1.15.0] - 2026-12-06
+
+File icon styles: seven looks for the files Kitab opens, and the mouse wheel turns the dock's page track.
+
+### Added
+- **File icon styles** (Settings › File types › File icons): pick how PDFs, books and the other files Kitab opens look in File Explorer or your file manager: Classic, Modern, Dark, Dark modern or Outline, all shaped like a page, or Tile (a rounded square with the label, like an app icon) and Glyph (the square with a symbol for the kind of file: a book, braces, a table). A drop-down shows each style's icons, and the change applies at once to the file types Kitab is set up for. On Linux, Kitab puts the icons in your icon theme, so AppImage and tarball installs get document icons too. The Microsoft Store, Mac and Flatpak versions keep Classic: their icons are part of the package.
+- **The mouse wheel turns the page track** in the dock like a slider: up moves on a page a notch (a screen in Markdown), down goes back.
+
+### Changed
+- **Document icons say what the file is at every size.** The ribbon on Classic icons is in the format's colour instead of Kitab amber (the yellow didn't read as a PDF), and at 16 and 24 px each icon has its own simpler drawing with the format written as large as it fits (EPUB is EPB at 16 px).
+
+## [1.14.0] - 2026-12-06
+
+Change any keyboard shortcut in Settings › Shortcuts.
+
+### Added
+- **Change any shortcut in Settings › Shortcuts**: search the commands, pick one, then Add another key and press it, or Remove a key. A key another command already uses shows which one, with Swap or Cancel; Reset puts a command's default keys back, and All / Changed shows only what you've changed. Commands with no key yet can get one. Changes apply at once and are saved in keymap.json, which you can still edit by hand.
+
+### Fixed
+- **keymap.json saved with a byte-order mark** (as some Windows editors do) is read instead of refused as not valid JSON.
+
+## [1.13.0] - 2026-12-06
+
+A Darker text setting for PDFs, and sharper pages at zooms such as 105 %.
+
+### Added
+- **Darker text** (Settings › Reading, off by default): darkens the soft edges of letters in PDFs and XPS so thin or light text reads crisper, much as Adobe's and Edge's PDF views draw it. Paper stays white; pictures on the page come out a little darker. Comics, DjVu and pictures are left as they are.
+
+### Fixed
+- **Pages are drawn pixel for pixel at every zoom**: at some zoom levels (105 %, for one) a page was stretched by one pixel to fit its box, which softened it slightly. It now lands exactly as rendered.
+
 ## [1.12.0] - 2026-12-06
 
 Custom zoom, shortcuts for Copy file path and Show in folder, and a Focus mode that fills the whole screen.

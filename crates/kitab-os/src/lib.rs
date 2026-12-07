@@ -6,6 +6,8 @@
 pub mod assoc;
 pub mod cli_path;
 pub mod context_menu;
+#[cfg(target_os = "linux")]
+mod doc_icon_svgs;
 pub mod install;
 pub mod instance;
 #[cfg(windows)]

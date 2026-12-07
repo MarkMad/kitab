@@ -191,7 +191,11 @@ fn main() {
         }
     });
     let theme =
-        match kitab_theme::builtin(&settings.theme).or_else(|_| kitab_theme::builtin("dark")) {
+        // A user theme whose file is gone or broken falls back to Dark.
+        match kitab_ui::themes::find(&settings.theme)
+            .ok_or(())
+            .or_else(|_| kitab_theme::builtin("dark"))
+        {
             Ok(t) => t,
             Err(e) => {
                 eprintln!("Kitab: built-in theme failed to load: {e}");

@@ -84,7 +84,13 @@ impl Reader {
                         };
                         let doc = match code {
                             Some(lang) => markdown::code_doc(lang, &text),
-                            None => syntax.parse(&text),
+                            None => {
+                                let mut doc = syntax.parse(&text);
+                                if let Some(dir) = p.parent() {
+                                    super::vault::resolve(&mut doc, dir);
+                                }
+                                doc
+                            }
                         };
                         let lines = markdown::block_lines(&text, &doc);
                         Some((mtime, text, doc, lines))

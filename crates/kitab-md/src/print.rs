@@ -245,6 +245,28 @@ fn block(b: &Block, out: &mut String, assets: &dyn PrintAssets) {
             blocks(body, out, assets);
             out.push_str("</blockquote>");
         }
+        Block::Callout { kind, title, body } => {
+            // On paper a callout is a quote led by its title in bold.
+            out.push_str("<blockquote><p><b>");
+            if title.is_empty() {
+                esc(&crate::callout_label(kind), out);
+            } else {
+                inlines(title, out, assets);
+            }
+            out.push_str("</b></p>");
+            blocks(body, out, assets);
+            out.push_str("</blockquote>");
+        }
+        Block::Video { url, title } => {
+            // A video can't play on paper: its title and address.
+            out.push_str("<p>Video: ");
+            if !title.is_empty() {
+                esc(title, out);
+                out.push_str(" \u{2014} ");
+            }
+            esc(url, out);
+            out.push_str("</p>");
+        }
         Block::Mermaid(text) if let Some(p) = assets.diagram(text) => {
             out.push_str("<p class=\"fig\">");
             picture(&p, out);

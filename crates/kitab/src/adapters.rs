@@ -1708,9 +1708,11 @@ mod tests {
         let r = lib.sync_collections();
         assert_eq!((r.collections, r.added, r.removed), (2, 0, 0));
 
-        std::fs::remove_file(books.join("a.pdf")).unwrap();
         // Another file (a copy of a.pdf would be a.pdf renamed, and follow).
+        // Written before a.pdf goes: Linux hands a freed inode to the next
+        // file, and d.pdf would then pass for a.pdf renamed.
         std::fs::write(books.join("d.pdf"), b"%PDF-1.4 not the same file").unwrap();
+        std::fs::remove_file(books.join("a.pdf")).unwrap();
         // The other folder goes away (an unplugged drive).
         std::fs::remove_dir_all(&away).unwrap();
         let r = lib.sync_collections();
