@@ -389,3 +389,195 @@ fn mdx_reads_as_its_markdown() {
         crate::Syntax::Mdx
     );
 }
+
+// ── Obsidian and GitHub extras: callouts, wikilinks, YouTube cards ──────
+
+fn links(inl: &[Inline]) -> Vec<(String, Option<String>)> {
+    inl.iter()
+        .filter_map(|i| match i {
+            Inline::Text { text, link, .. } => Some((text.clone(), link.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn obsidian_callouts_keep_their_kind_title_and_body() {
+    let doc =
+        parse("> [!tip] Read **this** first\n> The body, on its own line.\n> Still the body.\n");
+    let Some(Block::Callout { kind, title, body }) = doc.blocks.first() else {
+        panic!("not a callout: {:?}", doc.blocks);
+    };
+    assert_eq!(kind, "tip");
+    assert_eq!(inline_text(title), "Read this first");
+    assert_eq!(body.len(), 1);
+    assert_eq!(
+        plain_text(&body[0]),
+        "The body, on its own line. Still the body."
+    );
+    assert_eq!(callout_tone(kind), CalloutTone::Ok);
+}
+
+#[test]
+fn github_alerts_and_bare_markers_are_callouts() {
+    let doc = parse("> [!WARNING]\n> Mind the gap.\n");
+    let Some(Block::Callout { kind, title, body }) = doc.blocks.first() else {
+        panic!("not a callout: {:?}", doc.blocks);
+    };
+    assert_eq!(kind, "warning");
+    assert!(title.is_empty());
+    assert_eq!(plain_text(&body[0]), "Mind the gap.");
+    assert_eq!(plain_text(&doc.blocks[0]), "Warning\nMind the gap.");
+    // A title alone, a fold marker, a kind of the writer's own.
+    let doc = parse("> [!faq]- Why?\n");
+    let Some(Block::Callout { kind, title, body }) = doc.blocks.first() else {
+        panic!("not a callout: {:?}", doc.blocks);
+    };
+    assert_eq!(
+        (kind.as_str(), inline_text(title).as_str()),
+        ("faq", "Why?")
+    );
+    assert!(body.is_empty());
+    let doc = parse("> [!recipe] Soup\n> Water.\n");
+    assert!(matches!(&doc.blocks[0], Block::Callout { kind, .. } if kind == "recipe"));
+    assert_eq!(callout_tone("recipe"), CalloutTone::Muted);
+}
+
+#[test]
+fn quotes_that_only_look_like_callouts_stay_quotes() {
+    for src in [
+        "> Plain quote\n> on two lines\n",
+        "> [!] empty kind\n",
+        "> [!not a kind] spaces\n",
+        "> [!9lives] starts with a digit\n",
+        "> [!note without a bracket\n",
+        "> Text first\n> [!note] later\n",
+    ] {
+        let doc = parse(src);
+        assert!(
+            matches!(doc.blocks.first(), Some(Block::Quote(_))),
+            "{src:?} gave {:?}",
+            doc.blocks
+        );
+    }
+    // A plain quote still joins its lines with a space.
+    assert_eq!(plain_text(&parse("> one\n> two\n").blocks[0]), "one two");
+}
+
+#[test]
+fn callouts_nest_and_hostile_depth_stays_bounded() {
+    let doc = parse("> [!note] Outer\n> > [!bug] Inner\n> > Deep.\n");
+    let Some(Block::Callout { body, .. }) = doc.blocks.first() else {
+        panic!("{:?}", doc.blocks);
+    };
+    assert!(matches!(&body[0], Block::Callout { kind, .. } if kind == "bug"));
+    // Thousands of nested callout markers: parsed without a stack overflow.
+    let deep = "> [!note] x\n".to_string() + &">".repeat(5000) + " [!note] y\n";
+    let _ = parse(&deep);
+}
+
+#[test]
+fn wikilinks_point_at_notes_and_pictures() {
+    let doc = parse("See [[Other note]], [[Plans#Next week|the plan]] and [[#Top]].\n");
+    let Block::Paragraph(inl) = &doc.blocks[0] else {
+        panic!("{:?}", doc.blocks);
+    };
+    let l = links(inl);
+    assert!(
+        l.contains(&("Other note".into(), Some("Other note.md".into()))),
+        "{l:?}"
+    );
+    assert!(
+        l.contains(&("the plan".into(), Some("Plans.md#Next week".into()))),
+        "{l:?}"
+    );
+    assert!(l.contains(&("#Top".into(), Some("#Top".into()))), "{l:?}");
+    // A file with its own extension keeps it.
+    let doc = parse("[[paper.pdf]]\n");
+    let Block::Paragraph(inl) = &doc.blocks[0] else {
+        panic!()
+    };
+    assert_eq!(links(inl)[0].1.as_deref(), Some("paper.pdf"));
+    // ![[picture]] shows it; ![[Note]] links to the note.
+    let doc = parse("![[diagram.png]]\n\n![[Another note]]\n");
+    let Block::Paragraph(pic) = &doc.blocks[0] else {
+        panic!()
+    };
+    assert!(matches!(&pic[0], Inline::Image { src, .. } if src == "diagram.png"));
+    let Block::Paragraph(embed) = &doc.blocks[1] else {
+        panic!()
+    };
+    assert_eq!(links(embed)[0].1.as_deref(), Some("Another note.md"));
+}
+
+#[test]
+fn wikilinks_never_make_unsafe_targets() {
+    let doc = parse("[[javascript:alert(1)]] [[C:/Windows/evil]]\n");
+    let Block::Paragraph(inl) = &doc.blocks[0] else {
+        panic!()
+    };
+    assert!(
+        links(inl).iter().all(|(_, l)| l.is_none()),
+        "{:?}",
+        links(inl)
+    );
+}
+
+#[test]
+fn a_youtube_link_on_its_own_line_is_a_video_card() {
+    let doc = parse(
+        "https://youtu.be/dQw4w9WgXcQ?t=42\n\n[The talk](https://www.youtube.com/watch?v=dQw4w9WgXcQ)\n\n![](https://www.youtube.com/embed/dQw4w9WgXcQ)\n",
+    );
+    assert_eq!(
+        doc.blocks,
+        vec![
+            Block::Video {
+                url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42".into(),
+                title: String::new()
+            },
+            Block::Video {
+                url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ".into(),
+                title: "The talk".into()
+            },
+            Block::Video {
+                url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ".into(),
+                title: String::new()
+            },
+        ]
+    );
+}
+
+#[test]
+fn youtube_links_inside_text_stay_links_and_iframes_become_cards() {
+    let doc = parse("Watch [this](https://youtu.be/dQw4w9WgXcQ) later.\n");
+    assert!(matches!(&doc.blocks[0], Block::Paragraph(_)));
+    let doc = parse(
+        "<iframe width=\"560\" src=\"https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?start=5\"></iframe>\n",
+    );
+    assert_eq!(
+        doc.blocks,
+        vec![Block::Video {
+            url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=5".into(),
+            title: String::new()
+        }]
+    );
+    // Any other iframe is still dropped, content and all.
+    let doc = parse("<iframe src=\"https://evil.example/\">secret</iframe>\n");
+    assert!(!all_text(&doc).contains("secret"));
+    assert!(!doc.blocks.iter().any(|b| matches!(b, Block::Video { .. })));
+}
+
+#[test]
+fn a_long_quote_parses_in_linear_time() {
+    // Every line end of a quote asks whether it is a callout's title: that
+    // check must not grow with the paragraph (a 5,000-line quote).
+    let src = "> [!note] Title\n".to_string()
+        + &"> word word word word\n".repeat(5000)
+        + "\n"
+        + &"> plain word word word\n".repeat(5000);
+    let started = std::time::Instant::now();
+    let doc = parse(&src);
+    assert!(started.elapsed() < std::time::Duration::from_secs(3));
+    assert!(matches!(doc.blocks.first(), Some(Block::Callout { .. })));
+    assert!(matches!(doc.blocks.get(1), Some(Block::Quote(_))));
+}

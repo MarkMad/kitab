@@ -596,6 +596,8 @@ fn block_el(d: &Draw, block: &Block, depth: usize, cx: &mut Context<Reader>) -> 
             .text_color(st.c(|c| c.muted))
             .children(blocks_el(d, blocks, depth + 1, cx))
             .into_any_element(),
+        Block::Callout { kind, title, body } => callout_el(d, kind, title, body, depth, cx),
+        Block::Video { url, title } => video_el(d, url, title),
         Block::Code { lang, text, tokens } => code_el(d, lang, text, tokens, cx),
         Block::Mermaid(src) => mermaid_el(d, src, cx),
         Block::Math(src) => match &*parsed_math(src) {
@@ -1678,6 +1680,276 @@ fn table_el(
         div().flex().child(boxed).into_any_element()
     } else {
         boxed.into_any_element()
+    }
+}
+
+/// A callout (`> [!tip] Title`): a box tinted with its kind's colour, the
+/// title in that colour above the body. Colours are the theme's own tokens,
+/// so every theme draws them.
+fn callout_el(
+    d: &Draw,
+    kind: &str,
+    title: &[Inline],
+    body: &[Block],
+    depth: usize,
+    cx: &mut Context<Reader>,
+) -> AnyElement {
+    use kitab_md::CalloutTone;
+    let st = d.st;
+    let tone = kitab_md::callout_tone(kind);
+    let colour = match tone {
+        CalloutTone::Accent => st.c(|c| c.accent),
+        CalloutTone::Ok => st.c(|c| c.ok),
+        CalloutTone::Warn => st.c(|c| c.warn),
+        CalloutTone::Bad => st.c(|c| c.bad),
+        CalloutTone::Muted => st.c(|c| c.muted),
+    };
+    let glyph = match tone {
+        CalloutTone::Accent => "info",
+        CalloutTone::Ok => "check",
+        CalloutTone::Warn | CalloutTone::Bad => "alert",
+        CalloutTone::Muted => "note",
+    };
+    let base = Base {
+        size: BODY,
+        bold: true,
+        italic: false,
+        color: colour,
+    };
+    let heading = if title.is_empty() {
+        div()
+            .font_weight(gpui::FontWeight::BOLD)
+            .text_color(colour)
+            .child(kitab_md::callout_label(kind))
+            .into_any_element()
+    } else {
+        inline_el(d, title, base, cx)
+    };
+    div()
+        .mb(d.px(14.0))
+        .px(d.px(14.0))
+        .py(d.px(10.0))
+        .rounded(px(8.0))
+        .border_l_4()
+        .border_color(colour)
+        .bg(colour.opacity(0.08))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(d.px(8.0))
+                .when(!body.is_empty(), |el| el.mb(d.px(6.0)))
+                .child(
+                    svg()
+                        .flex_none()
+                        .path(icon(glyph))
+                        .size(d.px(16.0))
+                        .text_color(colour),
+                )
+                .child(div().flex_1().min_w_0().child(heading)),
+        )
+        .children(blocks_el(d, body, depth + 1, cx))
+        .into_any_element()
+}
+
+/// A YouTube video: a card that opens it in the browser. Nothing is loaded
+/// from YouTube (no player, no thumbnail), so reading stays offline and
+/// private.
+fn video_el(d: &Draw, url: &str, title: &str) -> AnyElement {
+    let st = d.st;
+    let open = url.to_string();
+    let label = if title.is_empty() {
+        "YouTube video".to_string()
+    } else {
+        title.to_string()
+    };
+    let at = url.split_once("&t=").and_then(|(_, t)| start_label(t));
+    // A player's dark frame on every theme: the desk on dark themes, the
+    // text colour (near black) on light ones, with the page colour on it.
+    let light = st.theme.appearance == kitab_theme::Appearance::Light;
+    let frame = if light {
+        st.c(|c| c.text)
+    } else {
+        st.c(|c| c.desk)
+    };
+    let ink = if light {
+        st.c(|c| c.bg)
+    } else {
+        st.c(|c| c.text)
+    };
+    let soft = if light {
+        st.ca(|c| c.bg, 0.7)
+    } else {
+        st.c(|c| c.muted)
+    };
+    let chip = |text: String| {
+        div()
+            .flex()
+            .items_center()
+            .gap(d.px(5.0))
+            .px(d.px(8.0))
+            .py(d.px(3.0))
+            .rounded(px(6.0))
+            .bg(st.ca(|c| c.scrim, 0.9))
+            .text_size(d.px(12.0))
+            .text_color(ink)
+            .child(text)
+    };
+    let mut frame_el = div()
+        .id(d.id("md-video"))
+        .group("md-video")
+        .relative()
+        .mb(d.px(14.0))
+        .w(d.px(480.0))
+        .max_w(gpui::relative(1.0))
+        .rounded(px(12.0))
+        .overflow_hidden()
+        .bg(frame)
+        .border_1()
+        .border_color(st.c(|c| c.line))
+        .cursor_pointer()
+        .tip(format!("Play in your browser: {url}"))
+        .on_click(move |_, _, cx: &mut App| cx.open_url(&open));
+    frame_el.style().aspect_ratio = Some(16.0 / 9.0);
+    frame_el
+        // Darker than the page, as a player is.
+        .when(!light, |el| {
+            el.child(div().absolute().inset_0().bg(st.ca(|c| c.scrim, 0.8)))
+        })
+        // The title, along the top as a player shows it.
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .w_full()
+                .px(d.px(16.0))
+                .pt(d.px(14.0))
+                .flex()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(d.px(BODY))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(ink)
+                        .child(label),
+                ),
+        )
+        // The play button in the middle.
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .w(d.px(68.0))
+                        .h(d.px(48.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(d.px(14.0))
+                        .bg(st.ca(|c| c.bad, 0.92))
+                        .group_hover("md-video", |s| s.bg(st.c(|c| c.bad)))
+                        .child(
+                            svg()
+                                .path(icon("play"))
+                                .size(d.px(22.0))
+                                .text_color(gpui::white()),
+                        ),
+                ),
+        )
+        // Where it plays, and from when.
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .w_full()
+                .bottom_0()
+                .px(d.px(12.0))
+                .pb(d.px(12.0))
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_size(d.px(12.5))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(soft)
+                        .child("YouTube"),
+                )
+                .child(
+                    chip(match at {
+                        Some(t) => format!("Starts at {t}"),
+                        None => "Opens in browser".to_string(),
+                    })
+                    .child(
+                        svg()
+                            .path(icon("external"))
+                            .size(d.px(12.0))
+                            .text_color(ink),
+                    ),
+                ),
+        )
+        .into_any_element()
+}
+
+/// A start time (`90`, `90s`, `1m30s`, `1h2m3s`) as a clock: `1:30`,
+/// `1:02:03`. `None` for zero or anything else.
+fn start_label(t: &str) -> Option<String> {
+    let mut secs: u64 = 0;
+    let mut num: u64 = 0;
+    let mut digits = false;
+    for ch in t.chars() {
+        match ch {
+            '0'..='9' => {
+                num = num
+                    .checked_mul(10)?
+                    .checked_add(u64::from(ch as u8 - b'0'))?;
+                digits = true;
+            }
+            'h' | 'm' | 's' if digits => {
+                let unit = match ch {
+                    'h' => 3600,
+                    'm' => 60,
+                    _ => 1,
+                };
+                secs = secs.checked_add(num.checked_mul(unit)?)?;
+                num = 0;
+                digits = false;
+            }
+            _ => return None,
+        }
+    }
+    secs = secs.checked_add(num)?;
+    if secs == 0 || secs > 100 * 3600 {
+        return None;
+    }
+    let (h, m, s) = (secs / 3600, secs / 60 % 60, secs % 60);
+    Some(if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
+    })
+}
+
+#[cfg(test)]
+mod video_tests {
+    use super::start_label;
+
+    #[test]
+    fn start_times_read_as_a_clock() {
+        assert_eq!(start_label("43").as_deref(), Some("0:43"));
+        assert_eq!(start_label("90s").as_deref(), Some("1:30"));
+        assert_eq!(start_label("1m30s").as_deref(), Some("1:30"));
+        assert_eq!(start_label("1h2m3s").as_deref(), Some("1:02:03"));
+        for bad in ["", "0", "m", "1x", "99999999999999999999999"] {
+            assert_eq!(start_label(bad), None, "{bad}");
+        }
     }
 }
 

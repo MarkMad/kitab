@@ -33,6 +33,7 @@ mod marks_list;
 mod markup;
 mod math_view;
 mod md_select;
+mod vault;
 
 /// A code block's scroll bar thumb being dragged: which block, where the
 /// pointer and the scroll were when it was grabbed.
@@ -1097,7 +1098,10 @@ impl Reader {
                     let mtime = meta.modified().ok();
                     let bytes = std::fs::read(&path).map_err(|_| OpenError::NotFound)?;
                     let text = String::from_utf8_lossy(&bytes);
-                    let doc = syntax.parse(&text);
+                    let mut doc = syntax.parse(&text);
+                    if let Some(dir) = path.parent() {
+                        vault::resolve(&mut doc, dir);
+                    }
                     let info = DocInfo {
                         format: match syntax {
                             kitab_md::Syntax::Markdown | kitab_md::Syntax::Mdx => {

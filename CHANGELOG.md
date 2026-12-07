@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Scroll distance** (Settings › Reading › Smooth scrolling): how far a notch of the mouse wheel moves the pages, from Shorter to Long (#56).
 - **Shift+I switches the page colour** of a PDF, comic, DjVu or XPS file between the colours the file has and the page colour chosen in Settings › Reading (Dark until you choose another). It is in the View menu and the command palette too (#55).
 - **Gap between pages for comics** (Settings › Reading › Comics): None, Hairline, Small, Normal or Wide. With None or Hairline the pages lose their rounded corners and shadow, so a webtoon reads as one strip (#59).
+- **Callouts in Markdown**: Obsidian's and GitHub's `> [!note]`, `> [!tip] A title`, `> [!warning]` and the rest are drawn as tinted boxes with an icon and a title. Folding ones (`[!faq]-`) are shown open.
+- **YouTube videos as video cards**: a YouTube link on a line of its own, a picture of one, or an `<iframe>` embed shows as a player-style card that plays it in your browser, from its start time. Nothing is loaded from YouTube while you read.
+- **Wikilinks**: `[[Note]]`, `[[Note#Heading|its text]]` and `![[picture.png]]` work, and a note or picture that isn't next to the file is found by name in the vault (the nearest folder above with `.obsidian`, else the note's folder and those below it).
 
 ### Changed
 - **Focus mode hides the pointer and the corner buttons** after two seconds without moving the mouse; moving it brings them back (#54).

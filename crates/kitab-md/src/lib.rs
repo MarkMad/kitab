@@ -19,10 +19,12 @@ mod model;
 mod parse;
 pub mod print;
 mod slug;
+mod video;
 
 pub use highlight::highlight;
 pub use model::*;
 pub use slug::slugify;
+pub use video::youtube_watch;
 
 /// The light markup languages Kitab reads into the same block tree.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]

@@ -401,6 +401,23 @@ impl Painter {
                     self.fill(left, top, left + 3.0, bottom, self.pal.accent)?;
                 }
             }
+            // A callout's thumbnail is its body as a quote's (the title is
+            // in the body's flow on the page; a sketch needs no more).
+            Block::Callout { body, .. } => {
+                let top = self.y;
+                for inner in body {
+                    self.block(inner, left + 16.0, right)?;
+                }
+                let bottom = self.y.min(BOTTOM) - 6.0;
+                if bottom > top {
+                    self.fill(left, top, left + 3.0, bottom, self.pal.accent)?;
+                }
+            }
+            // A video card: its title (or address) as a line of code-like text.
+            Block::Video { url, title } => {
+                let text = if title.is_empty() { url } else { title };
+                self.code(text, left, right)?
+            }
             Block::Code { text, .. } => self.code(text, left, right)?,
             Block::Mermaid(text) | Block::Math(text) => self.code(text, left, right)?,
             Block::Table { head, rows, .. } => self.table(head, rows, left, right)?,

@@ -1121,12 +1121,19 @@ impl Reader {
             .as_ref()
             .and_then(|m| m.edit.as_ref())
             .and_then(|e| e.lang);
+        let dir = self.path.parent().map(std::path::Path::to_path_buf);
         cx.spawn(async move |this, cx| {
             let parsed = cx
                 .background_spawn(async move {
                     let doc = match code {
                         Some(lang) => super::markdown::code_doc(lang, &text),
-                        None => syntax.parse(&text),
+                        None => {
+                            let mut doc = syntax.parse(&text);
+                            if let Some(dir) = &dir {
+                                super::vault::resolve(&mut doc, dir);
+                            }
+                            doc
+                        }
                     };
                     let lines = super::markdown::block_lines(&text, &doc);
                     (doc, lines)

@@ -121,6 +121,24 @@ pub enum Block {
     },
     /// Valid YAML-ish frontmatter as key/value pairs.
     Frontmatter(Vec<(String, String)>),
+    /// A callout: Obsidian's `> [!tip] A title` or GitHub's `> [!NOTE]`, a
+    /// quote drawn as a coloured box. `kind` is lower case (`note`,
+    /// `warning`, or one of the writer's own); `title` is empty for the
+    /// kind's own name. A fold marker (`[!faq]-`) is read and the box shown
+    /// open.
+    Callout {
+        kind: String,
+        title: Inlines,
+        body: Vec<Block>,
+    },
+    /// A YouTube video on a line of its own, an image of its address or an
+    /// `<iframe>` embed: drawn as a card that opens it in the browser. Nothing
+    /// is loaded from YouTube. `url` is its watch address (start time kept);
+    /// `title` the link's text, empty when it had none.
+    Video {
+        url: String,
+        title: String,
+    },
 }
 
 /// A heading, for the outline and `#anchor` links.
@@ -173,6 +191,7 @@ impl MdDoc {
                 .map(|b| match b {
                     Block::Mermaid(_) => 1,
                     Block::Quote(b)
+                    | Block::Callout { body: b, .. }
                     | Block::Details { body: b, .. }
                     | Block::Footnote { body: b, .. } => count(b),
                     Block::List { items, .. } => items.iter().map(|i| count(&i.blocks)).sum(),
@@ -181,6 +200,44 @@ impl MdDoc {
                 .sum()
         }
         count(&self.blocks)
+    }
+}
+
+/// The colour a callout is drawn in, from the theme's own tokens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CalloutTone {
+    /// note, info, todo, abstract, example, important: the accent.
+    Accent,
+    /// tip, success, done: the "ok" colour.
+    Ok,
+    /// warning, question, caution: the "warn" colour.
+    Warn,
+    /// danger, failure, bug, error: the "bad" colour.
+    Bad,
+    /// quote, cite, and kinds Kitab doesn't know: quiet grey.
+    Muted,
+}
+
+/// Obsidian's and GitHub's callout kinds (with their aliases) by colour.
+pub fn callout_tone(kind: &str) -> CalloutTone {
+    match kind {
+        "note" | "info" | "todo" | "abstract" | "summary" | "tldr" | "example" | "important" => {
+            CalloutTone::Accent
+        }
+        "tip" | "hint" | "success" | "check" | "done" => CalloutTone::Ok,
+        "warning" | "caution" | "attention" | "question" | "help" | "faq" => CalloutTone::Warn,
+        "danger" | "error" | "failure" | "fail" | "missing" | "bug" => CalloutTone::Bad,
+        _ => CalloutTone::Muted,
+    }
+}
+
+/// A callout's own title when it gives none: its kind, capitalised
+/// (`faq` → `Faq`, as Obsidian shows it).
+pub fn callout_label(kind: &str) -> String {
+    let mut c = kind.chars();
+    match c.next() {
+        Some(first) => first.to_uppercase().chain(c).collect(),
+        None => String::new(),
     }
 }
 
@@ -231,6 +288,20 @@ fn push_block(block: &Block, out: &mut String) {
                 nl(out);
                 push_block(b, out);
             }
+        }
+        Block::Callout { kind, title, body } => {
+            if title.is_empty() {
+                out.push_str(&callout_label(kind));
+            } else {
+                push_inlines(title, out);
+            }
+            for b in body {
+                nl(out);
+                push_block(b, out);
+            }
+        }
+        Block::Video { url, title } => {
+            out.push_str(if title.is_empty() { url } else { title });
         }
         Block::Details { summary, body } => {
             push_inlines(summary, out);
