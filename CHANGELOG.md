@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.20.1] - 2026-12-07
+
+Settings drop-downs look and open where you'd expect.
+
+### Fixed
+- **Settings drop-downs** (Language, Lookup language, fonts, voice) show their arrow at the right edge of the field, and every settings drop-down opens its menu under the field instead of where you clicked.
+- **File icons** (Settings › File types): the icon preview and the note under it are centred.
+
 ## [1.20.0] - 2026-12-07
 
 Your own themes; callouts, wikilinks and YouTube video cards in Markdown; new reading settings; and fixes for updates, blurry pages and flicker in two-page view.
