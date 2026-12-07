@@ -9,12 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **Support Kitab** in Settings › About: a link to Kitab's Patreon, which helps pay for code signing and app store fees.
+- **Scroll distance** (Settings › Reading › Smooth scrolling): how far a notch of the mouse wheel moves the pages, from Shorter to Long (#56).
+- **Shift+I switches the page colour** of a PDF, comic, DjVu or XPS file between the colours the file has and the page colour chosen in Settings › Reading (Dark until you choose another). It is in the View menu and the command palette too (#55).
+- **Gap between pages for comics** (Settings › Reading › Comics): None, Hairline, Small, Normal or Wide. With None or Hairline the pages lose their rounded corners and shadow, so a webtoon reads as one strip (#59).
+
+### Changed
+- **Focus mode hides the pointer and the corner buttons** after two seconds without moving the mouse; moving it brings them back (#54).
 
 ### Fixed
 - **Turning off automatic updates, or skipping a version, lets the update go.** An update Kitab downloaded by itself is no longer installed when you quit once you've turned Install updates automatically off or skipped that version: it goes back to being offered. Skip works while an update downloads or waits for a restart too (#49, #50).
 - **No permission prompt at every quit after refusing an update** on an installed Windows build: an automatic install that didn't go in isn't tried by itself again. Install from the update pill still installs it (#52).
 - **The portable Windows build updates even while a DLL is in use**: files Windows holds are moved aside first, and if an update still can't replace every file, Kitab says so at the next start and offers it again (#51).
 - **Linux: only an AppImage updates itself.** Kitab checks that it is really running from the AppImage before replacing it, so a build run some other way with `APPIMAGE` set leaves it alone (#48).
+- **Pages are sharp at every zoom.** The rendered page now matches its box to the pixel, so Fit page and in-between zoom levels no longer show a slightly stretched, soft page (#42).
+- **No flicker in two-page view.** With two pages on screen, Kitab kept fewer rendered pages than it needed and drew them again and again, so a page flashed blank, then soft, then sharp (#58).
 
 ## [1.15.0] - 2026-12-06
 

@@ -137,7 +137,7 @@ impl Reader {
                                 .max(2);
                             let req = RenderRequest {
                                 page: key.page,
-                                scale: key.scale_key as f32 / 64.0 / f as f32,
+                                scale: crate::cache::key_scale(key.scale_key) / f as f32,
                                 rotation: key.rotation,
                                 tile: None,
                                 generation,

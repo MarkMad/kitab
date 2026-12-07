@@ -58,6 +58,8 @@ actions!(
         // Markdown's typeface: System, Serif, Mono, round.
         CycleMdFace,
         ToggleFileInfo,
+        // Page colour: as the file has them, and back to the one chosen.
+        TogglePageColour,
         MarkupUndo,
         MarkupRedo,
         SaveMarks,
@@ -283,6 +285,8 @@ pub fn default_bindings() -> Vec<KeyBinding> {
         key("ctrl-6", SinglePage, r),
         key("ctrl-7", TwoPages, r),
         key("ctrl-8", BookView, r),
+        // SumatraPDF's key for the same.
+        key("shift-i", TogglePageColour, r),
         key("ctrl-shift--", RotateLeft, r),
         key("ctrl-shift-=", RotateRight, r),
         // Password prompt
@@ -305,6 +309,7 @@ pub fn bind_default_keys(cx: &mut App) {
             "/",
             "space",
             "shift-space",
+            "shift-i",
             "left",
             "right",
             "home",
@@ -324,6 +329,7 @@ pub fn bind_default_keys(cx: &mut App) {
             "/",
             "space",
             "shift-space",
+            "shift-i",
             "left",
             "right",
             "up",
@@ -352,6 +358,7 @@ pub fn bind_default_keys(cx: &mut App) {
     let hex = Some(MARKUP_HEX);
     let mut keys: Vec<String> = ('a'..='z').chain('0'..='9').map(String::from).collect();
     keys.extend(('a'..='f').map(|c| format!("shift-{c}")));
+    keys.push("shift-i".into());
     keys.extend(
         [
             "space",

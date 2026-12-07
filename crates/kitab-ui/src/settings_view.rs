@@ -418,6 +418,7 @@ pub fn panel(
 
 // ── sections ─────────────────────────────────────────────────────────────
 
+#[allow(clippy::too_many_arguments)]
 fn appearance(
     ws: &WeakEntity<Workspace>,
     st: &Style,
@@ -862,7 +863,7 @@ fn reading(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
         ))
         .child(group(
             "Smooth scrolling",
-            Some("The mouse wheel and the arrow, Page Up and Page Down keys glide to where they scroll. A touchpad scrolls as it always does."),
+            Some("The mouse wheel and the arrow, Page Up and Page Down keys glide to where they scroll, and how far a wheel notch goes. A touchpad scrolls as it always does."),
             div()
                 .flex()
                 .flex_col()
@@ -876,6 +877,27 @@ fn reading(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
                         st,
                         change(ws, |s: &mut Style| s.smooth_scroll = !s.smooth_scroll),
                     ),
+                    st,
+                ))
+                .child(well_row(
+                    "Scroll distance",
+                    "How far a notch of the mouse wheel moves the pages.",
+                    div()
+                        .id("wheel-step")
+                        .child(segmented(
+                            crate::settings::WheelStep::ALL
+                                .into_iter()
+                                .map(|v| {
+                                    (
+                                        SharedString::from(v.label()),
+                                        st.wheel_step == v,
+                                        change(ws, move |s: &mut Style| s.wheel_step = v),
+                                    )
+                                })
+                                .collect(),
+                            st,
+                        ))
+                        .into_any_element(),
                     st,
                 ))
                 .child(well_row(
@@ -915,7 +937,7 @@ fn reading(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
         ))
         .child(group(
             "Page colour",
-            Some("For PDFs, comics, DjVu and XPS. Soft grey dims white paper to a light grey, for less glare; Dark turns white paper dark and keeps pictures' colours; Theme colours use your theme's page and text colours. Books and Markdown follow the theme already."),
+            Some("For PDFs, comics, DjVu and XPS. Soft grey dims white paper to a light grey, for less glare; Dark turns white paper dark and keeps pictures' colours; Theme colours use your theme's page and text colours. Shift+I switches between the file's own colours and the one chosen here. Books and Markdown follow the theme already."),
             div()
                 .id("page-colour")
                 .flex()
@@ -926,7 +948,13 @@ fn reading(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
                             (
                                 SharedString::from(v.label()),
                                 st.page_colour == v,
-                                change(ws, move |s: &mut Style| s.page_colour = v),
+                                change(ws, move |s: &mut Style| {
+                                    s.page_colour = v;
+                                    // Shift+I comes back to this one.
+                                    if v != crate::settings::PageColour::Original {
+                                        s.page_colour_back = v;
+                                    }
+                                }),
                             )
                         })
                         .collect(),
@@ -953,18 +981,49 @@ fn reading(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
         ))
         .child(group(
             "Comics",
-            Some("For manga and other comics read from right to left: the left arrow key goes to the next page, and two pages side by side start from the right."),
-            well_row(
-                "Read comics right to left",
-                "",
-                switch(
-                    "comic-rtl",
-                    st.comic_rtl,
+            Some("For manga and other comics read from right to left: the left arrow key goes to the next page, and two pages side by side start from the right. For webtoons, manhwa and manhua cut into slices, take the gap between pages away so the strip reads as one picture."),
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(12.0))
+                .child(well_row(
+                    "Read comics right to left",
+                    "",
+                    switch(
+                        "comic-rtl",
+                        st.comic_rtl,
+                        st,
+                        change(ws, |s: &mut Style| s.comic_rtl = !s.comic_rtl),
+                    ),
                     st,
-                    change(ws, |s: &mut Style| s.comic_rtl = !s.comic_rtl),
-                ),
-                st,
-            ),
+                ))
+                .child(well_row(
+                    "Gap between pages",
+                    "Comics only (CBZ, CBR, CB7, zips of pictures). At None and Hairline the pages lose their shadow and rounded corners.",
+                    div()
+                        .id("comic-gap")
+                        .child(segmented(
+                            [
+                                ("None", 0u16),
+                                ("Hairline", 4),
+                                ("Small", 10),
+                                ("Normal", crate::settings::COMIC_GAP_DEFAULT),
+                                ("Wide", crate::settings::COMIC_GAP_MAX),
+                            ]
+                            .into_iter()
+                            .map(|(name, gap)| {
+                                (
+                                    SharedString::from(name),
+                                    st.comic_gap == gap,
+                                    change(ws, move |s: &mut Style| s.comic_gap = gap),
+                                )
+                            })
+                            .collect(),
+                            st,
+                        ))
+                        .into_any_element(),
+                    st,
+                )),
             st,
         ))
         .child(group(

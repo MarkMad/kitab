@@ -1154,7 +1154,9 @@ impl Workspace {
         });
     }
 
-    /// Later: hide this version's pill until a newer one comes out.
+    /// Later: hide this version's pill until a newer one comes out. One
+    /// already downloading or downloaded is let go too, so it isn't installed
+    /// when Kitab quits (a download still running is dropped when it ends).
     fn skip_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(r) = self.system.update.release().cloned() {
             let v = r.version.clone();
@@ -1175,6 +1177,33 @@ impl Workspace {
             self.system.update = UpdateState::Available(r);
             self.system.update_auto = false;
         }
+    }
+
+    /// Shift+I: PDFs, comics, DjVu and XPS between the colours the file has
+    /// and the page colour chosen in Settings › Reading (Dark until another
+    /// is), as SumatraPDF does. Pictures that look wrong in Dark read right
+    /// again at a key press.
+    pub(crate) fn toggle_page_colour(&mut self, cx: &mut Context<Self>) {
+        use crate::settings::PageColour;
+        let st = Style::get(cx);
+        let (now, back) = if st.page_colour == PageColour::Original {
+            let back = if st.page_colour_back == PageColour::Original {
+                PageColour::Dark
+            } else {
+                st.page_colour_back
+            };
+            (back, back)
+        } else {
+            (PageColour::Original, st.page_colour)
+        };
+        self.change_style(
+            &move |s: &mut Style| {
+                s.page_colour = now;
+                s.page_colour_back = back;
+            },
+            cx,
+        );
+        self.toast(format!("Page colour: {}", now.label()), false, None, cx);
     }
 
     /// Settings › About › Install updates automatically. Turned off, an

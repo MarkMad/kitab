@@ -173,6 +173,44 @@ pub enum PageColour {
     Theme,
 }
 
+/// The gap between comic pages unless changed, the same as other documents'.
+pub const COMIC_GAP_DEFAULT: u16 = 22;
+/// The widest gap the Comics setting offers.
+pub const COMIC_GAP_MAX: u16 = 40;
+
+/// How far a notch of the mouse wheel scrolls the pages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WheelStep {
+    Shorter,
+    Short,
+    #[default]
+    Normal,
+    Long,
+}
+
+impl WheelStep {
+    pub const ALL: [WheelStep; 4] = [Self::Shorter, Self::Short, Self::Normal, Self::Long];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Shorter => "Shorter",
+            Self::Short => "Short",
+            Self::Normal => "Normal",
+            Self::Long => "Long",
+        }
+    }
+    /// Pixels a line of the wheel scrolls (a notch is usually three lines).
+    /// Normal is about 100 px a notch, as a web browser scrolls.
+    pub fn line_px(self) -> f32 {
+        match self {
+            Self::Shorter => 16.0,
+            Self::Short => 24.0,
+            Self::Normal => 33.0,
+            Self::Long => 50.0,
+        }
+    }
+}
+
 /// What the tab bar's + does (Settings › Appearance › Tabs).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -892,6 +930,15 @@ pub struct Settings {
     /// numbers, where it has them.
     pub page_labels: bool,
     pub page_colour: PageColour,
+    /// The colour Toggle page colour (Shift+I) turns back to from "As the
+    /// file has them": the last other one chosen.
+    pub page_colour_back: PageColour,
+    /// How far a notch of the mouse wheel scrolls the pages (Settings ›
+    /// Reading › Smooth scrolling).
+    pub wheel_step: WheelStep,
+    /// Pixels between the pages of a comic (Settings › Reading › Comics),
+    /// so webtoon strips can read as one image. PDFs and the rest keep theirs.
+    pub comic_gap: u16,
     /// Settings › Reading › Darker text (PDF and XPS), off by default.
     pub darker_text: bool,
     /// The main window's last place (none before the first close).
@@ -1017,6 +1064,9 @@ impl Default for Settings {
             next_book: true,
             page_labels: true,
             page_colour: PageColour::Original,
+            page_colour_back: PageColour::Dark,
+            wheel_step: WheelStep::Normal,
+            comic_gap: COMIC_GAP_DEFAULT,
             darker_text: false,
             window: None,
         }
@@ -1123,6 +1173,9 @@ struct File {
     next_book: bool,
     page_labels: bool,
     page_colour: PageColour,
+    page_colour_back: PageColour,
+    wheel_step: WheelStep,
+    comic_gap: u16,
     /// Newer than 1.12.0: an older Kitab ignores it.
     darker_text: bool,
     window: Option<WindowPlace>,
@@ -1270,6 +1323,9 @@ impl From<Settings> for File {
             next_book: s.next_book,
             page_labels: s.page_labels,
             page_colour: s.page_colour,
+            page_colour_back: s.page_colour_back,
+            wheel_step: s.wheel_step,
+            comic_gap: s.comic_gap,
             darker_text: s.darker_text,
             window: s.window,
         }
@@ -1396,6 +1452,13 @@ impl Settings {
             next_book: f.next_book,
             page_labels: f.page_labels,
             page_colour: f.page_colour,
+            page_colour_back: if f.page_colour_back == PageColour::Original {
+                PageColour::Dark
+            } else {
+                f.page_colour_back
+            },
+            wheel_step: f.wheel_step,
+            comic_gap: f.comic_gap.min(COMIC_GAP_MAX),
             darker_text: f.darker_text,
             window: f.window,
         })
@@ -1530,6 +1593,9 @@ mod tests {
             next_book: false,
             page_labels: false,
             page_colour: PageColour::Dark,
+            page_colour_back: PageColour::Grey,
+            wheel_step: WheelStep::Short,
+            comic_gap: 0,
             darker_text: true,
             window: Some(WindowPlace {
                 x: 40.0,

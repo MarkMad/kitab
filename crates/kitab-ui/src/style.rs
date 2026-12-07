@@ -116,6 +116,9 @@ pub struct Style {
     pub next_book: bool,
     pub page_labels: bool,
     pub page_colour: crate::settings::PageColour,
+    pub page_colour_back: crate::settings::PageColour,
+    pub wheel_step: crate::settings::WheelStep,
+    pub comic_gap: u16,
     pub darker_text: bool,
     /// The main window's last place, saved with the settings.
     pub window: Option<crate::settings::WindowPlace>,
@@ -271,6 +274,9 @@ impl Style {
             next_book: s.next_book,
             page_labels: s.page_labels,
             page_colour: s.page_colour,
+            page_colour_back: s.page_colour_back,
+            wheel_step: s.wheel_step,
+            comic_gap: s.comic_gap,
             darker_text: s.darker_text,
             window: s.window,
         };
@@ -394,6 +400,9 @@ impl Style {
             next_book: self.next_book,
             page_labels: self.page_labels,
             page_colour: self.page_colour,
+            page_colour_back: self.page_colour_back,
+            wheel_step: self.wheel_step,
+            comic_gap: self.comic_gap,
             darker_text: self.darker_text,
             window: self.window,
         }

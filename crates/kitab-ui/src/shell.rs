@@ -200,6 +200,12 @@ pub struct Workspace {
     tab_glide: Option<(f32, Option<std::time::Instant>)>,
     /// Minimal mode: the pointer is at the top edge, so the window buttons show.
     peek: bool,
+    /// Focus mode: when the pointer last moved. Still for `FOCUS_POINTER_IDLE`,
+    /// the pointer and the corner buttons hide until it moves again.
+    pointer_moved: std::time::Instant,
+    /// A timer is waiting to look whether the pointer has gone still (one at
+    /// a time, however often the pointer moves).
+    pointer_timer: bool,
     /// What the sidebar shows for the document: contents or marks.
     side_pane: SidePane,
     /// Settings › File types, Advanced and About, and the update check.
@@ -380,6 +386,8 @@ impl Workspace {
             tab_snap: None,
             tab_glide: None,
             peek: false,
+            pointer_moved: std::time::Instant::now(),
+            pointer_timer: false,
             system: SystemInfo::default(),
             palette: None,
             keymap_mtime: None,
@@ -1447,6 +1455,9 @@ const TAB_GLIDE_TIME: f32 = 0.07;
 /// How far a line of the mouse wheel moves the tab strip, in pixels (a
 /// notch, usually three lines, is about a tab).
 const TAB_WHEEL_LINE: f32 = 40.0;
+/// Focus mode: how long the pointer rests before it and the corner buttons
+/// hide (as in presentation mode).
+const FOCUS_POINTER_IDLE: Duration = Duration::from_secs(2);
 
 /// The width of each arrow beside an overflowing tab strip.
 const TAB_ARROW_W: f32 = 22.0;
@@ -3143,10 +3154,46 @@ impl Workspace {
     /// Tabs in the sidebar: a transparent strip over the top of the page area
     /// to drag the window, with the window buttons (and, when the sidebar is
     /// closed, the sidebar and Home buttons).
+    /// The pointer moved in focus mode: show it and the corner buttons again,
+    /// and look once it could have gone still.
+    fn note_pointer(&mut self, cx: &mut Context<Self>) {
+        let was_resting = self.pointer_moved.elapsed() >= FOCUS_POINTER_IDLE;
+        self.pointer_moved = std::time::Instant::now();
+        if was_resting {
+            cx.notify();
+        }
+        if !self.pointer_timer {
+            self.pointer_timer = true;
+            self.look_for_rest(FOCUS_POINTER_IDLE, cx);
+        }
+    }
+
+    /// After `after`, hide the pointer if it hasn't moved since; if it has,
+    /// wait out the rest of the time from its last move.
+    fn look_for_rest(&mut self, after: Duration, cx: &mut Context<Self>) {
+        let timer = cx.background_executor().timer(after);
+        cx.spawn(async move |this, cx| {
+            timer.await;
+            let _ = this.update(cx, |ws, cx| {
+                let still = ws.pointer_moved.elapsed();
+                if still >= FOCUS_POINTER_IDLE {
+                    ws.pointer_timer = false;
+                    if Style::get(cx).minimal {
+                        cx.notify();
+                    }
+                } else {
+                    ws.look_for_rest(FOCUS_POINTER_IDLE - still, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Focus mode's way back, in the bottom-right corner: the sidebar
     /// (contents and bookmarks) and Exit focus mode. Faint until pointed at,
     /// so it doesn't pull the eye while reading.
-    fn focus_corner(&self, st: &Style, cx: &mut Context<Self>) -> AnyElement {
+    /// `resting`: the pointer is still, so the corner fades out of the way.
+    fn focus_corner(&self, st: &Style, resting: bool, cx: &mut Context<Self>) -> AnyElement {
         div()
             .id("focus-corner")
             .absolute()
@@ -3159,7 +3206,7 @@ impl Workspace {
             .rounded(px(10.0))
             .bg(st.c(|c| c.raised))
             .shadow(st.float())
-            .opacity(0.55)
+            .opacity(if resting { 0.0 } else { 0.55 })
             .hover(|d| d.opacity(1.0))
             .child(
                 icon_button("focus-sidebar", "sidebar", self.focus_sidebar, st)
@@ -4228,14 +4275,36 @@ impl Workspace {
             // minimal mode they show only while the pointer is at the top edge.
             let peeking = !st.minimal || self.peek;
             let strip = self.top_strip(&st, cx);
-            let corner = st.minimal.then(|| self.focus_corner(&st, cx));
+            // Focus mode with the pointer resting: no pointer over the page
+            // and no corner buttons, only the page. Moving it brings both back.
+            let resting = st.minimal
+                && !self.peek
+                && !self.focus_sidebar
+                && self.pointer_moved.elapsed() >= FOCUS_POINTER_IDLE;
+            let corner = st.minimal.then(|| self.focus_corner(&st, resting, cx));
             div()
                 .flex()
                 .flex_1()
                 .min_h_0()
                 .relative()
+                .when(st.minimal, |d| {
+                    d.on_mouse_move(
+                        cx.listener(|ws, _: &gpui::MouseMoveEvent, _, cx| ws.note_pointer(cx)),
+                    )
+                })
                 .child(body)
                 .children(corner)
+                // Over everything, the hidden pointer; it takes no clicks
+                // or hovers from what's under it.
+                .when(resting, |d| {
+                    d.child(
+                        div()
+                            .id("resting-pointer")
+                            .absolute()
+                            .inset_0()
+                            .cursor(gpui::CursorStyle::None),
+                    )
+                })
                 .when(peeking, |d| {
                     d.child(
                         div()
@@ -4399,6 +4468,7 @@ impl Workspace {
             .on_action(cx.listener(|ws, _: &MoveTabRight, _, cx| ws.move_active_tab(1, cx)))
             .on_action(cx.listener(|ws, _: &ShowHome, window, cx| ws.show_home(window, cx)))
             .on_action(cx.listener(|ws, _: &ToggleSidebar, _, cx| ws.toggle_sidebar(cx)))
+            .on_action(cx.listener(|ws, _: &TogglePageColour, _, cx| ws.toggle_page_colour(cx)))
             .on_action(cx.listener(|ws, _: &ToggleFileInfo, _, cx| {
                 // Show or hide the status bar, remembered across launches
                 // (settings.json `file_info_chip`).
@@ -4812,6 +4882,8 @@ impl Workspace {
         }
         self.peek = false;
         self.focus_sidebar = false;
+        // Shown when focus mode starts, then hidden once the pointer rests.
+        self.note_pointer(cx);
         if entering {
             // The way out isn't on screen any more: say it once.
             self.toast("Focus mode. Press Esc or F11 to leave.", false, None, cx);

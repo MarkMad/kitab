@@ -7,8 +7,9 @@ use gpui::RenderImage;
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
-/// A page rendered at one device scale. `scale_key` is the scale × 64, rounded,
-/// so nearby zooms reuse the same bitmap until the sharp one arrives.
+/// A page rendered at one device scale. `scale_key` is the scale ×
+/// [`SCALE_STEPS`], rounded. While a new scale's picture is drawn, the page
+/// shows another one of it (`PageCache::any_for_page`), stretched.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PageKey {
     pub page: u32,
@@ -16,8 +17,19 @@ pub struct PageKey {
     pub rotation: u16,
 }
 
+/// Steps per unit of scale in a [`PageKey`]. Fine enough that a key's
+/// picture is never more than half a pixel off the page's size, even a large
+/// page on a 4K screen: with ×64, a window a few pixels taller at Fit page
+/// found the old picture under the same key and stretched it, soft.
+pub const SCALE_STEPS: f32 = 4096.0;
+
 pub fn scale_key(scale: f32) -> u32 {
-    (scale * 64.0).round().max(1.0) as u32
+    (scale * SCALE_STEPS).round().max(1.0) as u32
+}
+
+/// The scale a [`PageKey`] stands for.
+pub fn key_scale(scale_key: u32) -> f32 {
+    scale_key as f32 / SCALE_STEPS
 }
 
 pub struct PageCache {

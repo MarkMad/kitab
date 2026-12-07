@@ -153,6 +153,7 @@ const MENUS: &[BarMenu] = &[
             row!("Single page", "Ctrl+6", Pages, SinglePage),
             row!("Two pages side by side", "Ctrl+7", Pages, TwoPages),
             row!("Book view", "Ctrl+8", Pages, BookView),
+            row!("Switch page colour", "Shift+I", Pages, TogglePageColour),
             None,
             row!("Rotate clockwise", "Ctrl+Shift+=", Doc, RotateRight),
             row!("Rotate counter-clockwise", "Ctrl+Shift+-", Doc, RotateLeft),

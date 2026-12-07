@@ -248,6 +248,13 @@ pub const COMMANDS: &[Command] = &[
     cmd!("View", "Hide or show the dock", "toolbar", true, ToggleDock),
     cmd!(
         "View",
+        "Switch page colour",
+        "page colour color dark invert night white original toggle sumatra",
+        true,
+        TogglePageColour
+    ),
+    cmd!(
+        "View",
         "Show or hide the status bar",
         "file info size details status",
         true,

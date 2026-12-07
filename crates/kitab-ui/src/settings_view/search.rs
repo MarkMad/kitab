@@ -102,7 +102,7 @@ const INDEX: &[(Section, &str, &str)] = &[
     (
         Section::Reading,
         "Smooth scrolling",
-        "glide wheel mouse animation scroll inertia fluid refresh rate hz 120 144 165 fps frames",
+        "glide wheel mouse animation scroll inertia fluid refresh rate hz 120 144 165 fps frames distance speed step notch far",
     ),
     (
         Section::Reading,
@@ -142,12 +142,12 @@ const INDEX: &[(Section, &str, &str)] = &[
     (
         Section::Reading,
         "Page colour",
-        "dark mode night invert colours colors pdf comic djvu sepia theme paper eye strain",
+        "dark mode night invert colours colors pdf comic djvu sepia theme paper eye strain shift+i toggle shortcut",
     ),
     (
         Section::Reading,
         "Comics",
-        "manga right to left rtl japanese page order",
+        "manga right to left rtl japanese page order gap webtoon manhwa manhua strip seam space between pages",
     ),
     (
         Section::Home,
