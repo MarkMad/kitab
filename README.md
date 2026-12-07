@@ -65,7 +65,7 @@ python tools/patch_gpui.py
 cargo run --release -p kitab
 ```
 
-**Unsigned builds.** The downloads on Releases aren't code-signed yet (the Microsoft Store build is). Every release lists the SHA-256 checksum of each file.
+**Unsigned builds.** The downloads on Releases aren't code-signed yet (the Microsoft Store build is). Every release lists the SHA-256 checksum of each file. [Why aren't they signed?](#why-arent-the-downloads-signed)
 
 On Windows, SmartScreen may say "Windows protected your PC": choose More info, then Run anyway.
 
@@ -372,6 +372,8 @@ Signed downloads on every platform are the plan. [Supporting the project](#suppo
 ## Support
 
 This project is free and open source. If it saves you time, you can support [Team 21](https://t21.dev) on [Patreon](https://www.patreon.com/triptex). It pays for code signing, app store fees and servers. In Bangladesh? You can support in taka on [SupportKori](https://www.supportkori.com/triptex).
+
+Curious what else we make? Every Team 21 app is listed at [tools.t21.dev](https://tools.t21.dev/).
 
 ## Licence
 
