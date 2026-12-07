@@ -790,6 +790,11 @@ pub struct Settings {
     pub auto_update: bool,
     /// A release the user put off with Later; its pill stays hidden.
     pub skipped_update: String,
+    /// The release Install updates automatically last tried to install. Still
+    /// offered on a later start, it didn't go in (Windows' permission prompt
+    /// refused, the install failed): then it isn't tried by itself again, so
+    /// it doesn't ask at every quit. Install or Check now still try.
+    pub auto_update_tried: String,
     /// The scroll bar along the right of the pages (Settings › Reading).
     pub scroll_bar: bool,
     /// The scroll bar shows only while the pages move (or the pointer is on
@@ -969,6 +974,7 @@ impl Default for Settings {
             update_check: true,
             auto_update: true,
             skipped_update: String::new(),
+            auto_update_tried: String::new(),
             scroll_bar: true,
             scroll_bar_fade: false,
             smooth_scroll: true,
@@ -1065,6 +1071,7 @@ struct File {
     check_for_updates: bool,
     install_updates: bool,
     skipped_update: String,
+    auto_update_tried: String,
     scroll_bar: bool,
     scroll_bar_fade: bool,
     smooth_scroll: bool,
@@ -1220,6 +1227,7 @@ impl From<Settings> for File {
             check_for_updates: s.update_check,
             install_updates: s.auto_update,
             skipped_update: s.skipped_update,
+            auto_update_tried: s.auto_update_tried,
             scroll_bar: s.scroll_bar,
             scroll_bar_fade: s.scroll_bar_fade,
             smooth_scroll: s.smooth_scroll,
@@ -1312,6 +1320,7 @@ impl Settings {
             update_check: f.check_for_updates,
             auto_update: f.install_updates,
             skipped_update: f.skipped_update.chars().take(32).collect(),
+            auto_update_tried: f.auto_update_tried.chars().take(32).collect(),
             scroll_bar: f.scroll_bar,
             scroll_bar_fade: f.scroll_bar_fade,
             smooth_scroll: f.smooth_scroll,
@@ -1472,6 +1481,7 @@ mod tests {
             update_check: false,
             auto_update: false,
             skipped_update: "0.2.0".into(),
+            auto_update_tried: "0.3.0".into(),
             scroll_bar: false,
             scroll_bar_fade: true,
             smooth_scroll: false,

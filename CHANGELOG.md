@@ -10,6 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **Support Kitab** in Settings › About: a link to Kitab's Patreon, which helps pay for code signing and app store fees.
 
+### Fixed
+- **Turning off automatic updates, or skipping a version, lets the update go.** An update Kitab downloaded by itself is no longer installed when you quit once you've turned Install updates automatically off or skipped that version: it goes back to being offered. Skip works while an update downloads or waits for a restart too (#49, #50).
+- **No permission prompt at every quit after refusing an update** on an installed Windows build: an automatic install that didn't go in isn't tried by itself again. Install from the update pill still installs it (#52).
+- **The portable Windows build updates even while a DLL is in use**: files Windows holds are moved aside first, and if an update still can't replace every file, Kitab says so at the next start and offers it again (#51).
+- **Linux: only an AppImage updates itself.** Kitab checks that it is really running from the AppImage before replacing it, so a build run some other way with `APPIMAGE` set leaves it alone (#48).
+
 ## [1.15.0] - 2026-12-06
 
 File icon styles: seven looks for the files Kitab opens, and the mouse wheel turns the dock's page track.

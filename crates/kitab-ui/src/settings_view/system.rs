@@ -30,6 +30,9 @@ pub struct SystemInfo {
     /// The update dialog is open.
     pub update_open: bool,
     pub update_serial: u64,
+    /// The update downloading or downloaded was started by Install updates
+    /// automatically, not by Install.
+    pub update_auto: bool,
     /// Clear reading history is waiting for its confirmation.
     pub confirm_clear: bool,
     /// Removing this watched folder is waiting for its confirmation.
@@ -1224,7 +1227,7 @@ pub(super) fn about(ws: &WeakEntity<Workspace>, info: &SystemInfo, st: &Style) -
                         "update-install-auto",
                         st.auto_update,
                         st,
-                        change(ws, |s: &mut Style| s.auto_update = !s.auto_update),
+                        act(ws, |ws, cx| ws.toggle_auto_update(cx)),
                     ),
                     st,
                 )

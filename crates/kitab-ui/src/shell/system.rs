@@ -1041,6 +1041,16 @@ impl Workspace {
     }
 
     pub(super) fn first_update_check(&mut self, cx: &mut Context<Self>) {
+        // Read before any download empties the update folder.
+        if kitab_os::install::take_failed_update() {
+            self.toast(
+                "The last update couldn't replace every file, so Kitab will offer it again. Close other programs using Kitab's folder before you quit."
+                    .to_string(),
+                true,
+                None,
+                cx,
+            );
+        }
         self.schedule_update_check(FIRST_CHECK_AFTER, cx);
     }
 
@@ -1088,7 +1098,7 @@ impl Workspace {
         let st = Style::get(cx);
         if !st.auto_update
             || kitab_os::install::supported().is_none()
-            || (!manual && r.version == st.skipped_update)
+            || (!manual && (r.version == st.skipped_update || r.version == st.auto_update_tried))
         {
             return;
         }
@@ -1146,11 +1156,40 @@ impl Workspace {
 
     /// Later: hide this version's pill until a newer one comes out.
     fn skip_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let UpdateState::Available(r) = &self.system.update {
+        if let Some(r) = self.system.update.release().cloned() {
             let v = r.version.clone();
             self.change_style(&move |s: &mut Style| s.skipped_update = v.clone(), cx);
+            self.drop_staged_update(r);
         }
         self.close_update(window, cx);
+    }
+
+    /// An update downloading or downloaded goes back to only being offered:
+    /// nothing is installed when Kitab quits.
+    fn drop_staged_update(&mut self, r: kitab_os::update::Release) {
+        if matches!(
+            self.system.update,
+            UpdateState::Downloading(_) | UpdateState::Ready(_)
+        ) {
+            kitab_os::install::unstage();
+            self.system.update = UpdateState::Available(r);
+            self.system.update_auto = false;
+        }
+    }
+
+    /// Settings › About › Install updates automatically. Turned off, an
+    /// update it started by itself is let go, so it isn't installed when
+    /// Kitab quits; one asked for with Install stays.
+    pub(crate) fn toggle_auto_update(&mut self, cx: &mut Context<Self>) {
+        let on = !Style::get(cx).auto_update;
+        self.change_style(&move |s: &mut Style| s.auto_update = on, cx);
+        if !on
+            && self.system.update_auto
+            && let Some(r) = self.system.update.release().cloned()
+        {
+            self.drop_staged_update(r);
+        }
+        cx.notify();
     }
 
     /// Download: the release page in the browser, where Kitab can't
@@ -1181,7 +1220,15 @@ impl Workspace {
             cx.open_url(&r.url);
             return;
         };
+        if !quiet {
+            // Asked for: no longer put off.
+            let v = r.version.clone();
+            if Style::get(cx).skipped_update == v {
+                self.change_style(&|s: &mut Style| s.skipped_update.clear(), cx);
+            }
+        }
         self.system.update = UpdateState::Downloading(r.clone());
+        self.system.update_auto = quiet;
         cx.notify();
         cx.spawn(async move |this, cx| {
             let version = r.version.clone();
@@ -1189,8 +1236,34 @@ impl Workspace {
                 .background_spawn(async move { kitab_os::install::download(&version, &method) })
                 .await;
             let _ = this.update(cx, |ws, cx| {
+                // Skipped, or Install updates automatically turned off, while
+                // it downloaded: let it go rather than install it at quit.
+                let st = Style::get(cx);
+                let unwanted = !matches!(&ws.system.update, UpdateState::Downloading(d) if d.version == r.version)
+                    || st.skipped_update == r.version
+                    || (quiet && !st.auto_update);
+                if unwanted {
+                    if result.is_ok() {
+                        kitab_os::install::unstage();
+                    }
+                    if matches!(ws.system.update, UpdateState::Downloading(_)) {
+                        ws.system.update = UpdateState::Available(r);
+                    }
+                    ws.system.update_auto = false;
+                    cx.notify();
+                    return;
+                }
                 match result {
-                    Ok(_) => ws.system.update = UpdateState::Ready(r),
+                    Ok(_) => {
+                        if quiet {
+                            // Tried once by itself: if it's still offered
+                            // after a restart, it didn't go in, and it isn't
+                            // tried by itself again.
+                            let v = r.version.clone();
+                            ws.change_style(&move |s: &mut Style| s.auto_update_tried = v.clone(), cx);
+                        }
+                        ws.system.update = UpdateState::Ready(r);
+                    }
                     Err(e) => {
                         ws.system.update = UpdateState::Available(r);
                         if quiet {
