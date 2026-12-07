@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Support Kitab** in Settings › About: a link to Kitab's Patreon, which helps pay for code signing and app store fees.
+
 ## [1.15.0] - 2026-12-06
 
 File icon styles: seven looks for the files Kitab opens, and the mouse wheel turns the dock's page track.

@@ -120,6 +120,8 @@ pub const REPO: &str = "https://github.com/t21dev/kitab";
 pub const DOCS: &str = "https://kitab.t21.dev/docs";
 /// Where a new issue starts: GitHub offers the bug and feature forms.
 pub const NEW_ISSUE: &str = "https://github.com/t21dev/kitab/issues/new/choose";
+/// Where people can support Kitab (Patreon); README § Support has the rest.
+pub const SUPPORT: &str = "https://www.patreon.com/triptex";
 /// The latest release's page, where Download goes.
 pub const RELEASES_PAGE: &str = "https://github.com/t21dev/kitab/releases/latest";
 /// The API answer for the latest published release (drafts and pre-releases
