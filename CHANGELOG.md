@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.30.1] - 2026-12-09
+
+Selecting text in tables and columns of a PDF stays where you drag.
+
+### Fixed
+- **Selecting text in a table, a form or a page with two columns** (PDF, and tables in EPUB and FB2 books) selects in the cell or column under the pointer. Before, the first cell of the row won wherever you dragged, so selecting in one cell pulled in the cells before it and the highlight jumped as you moved.
+
 ## [1.30.0] - 2026-12-09
 
 Presentation in two pages, your own page colour, smoother page colour switching, more control over the mouse wheel, and updates that install while File Explorer holds Kitab's files.
