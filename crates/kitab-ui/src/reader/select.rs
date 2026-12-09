@@ -50,33 +50,54 @@ impl SelectState {
     }
 }
 
-/// The boundary nearest to (`x`, `y`) in page points: the line whose box is
-/// closest vertically, then the gap between characters closest horizontally.
+/// Across the page, a point counts for this much of a point down: between
+/// two lines, the one in the pointer's column wins over a slightly nearer
+/// one in the next column.
+const ACROSS_WEIGHT: f32 = 0.25;
+
+/// The boundary nearest to (`x`, `y`) in page points: the line under the
+/// pointer (the nearest one across when several are level, as the cells of a
+/// table row or the columns of a page are), else the line nearest by
+/// distance down plus a quarter of the distance across; then the gap between
+/// characters closest horizontally.
 pub(super) fn boundary_at(chars: &[TextChar], x: f32, y: f32) -> usize {
     if chars.is_empty() {
         return 0;
     }
-    // Lines as runs of characters, with their vertical extent.
-    let mut best: Option<(f32, usize, usize)> = None; // (distance, start, end)
+    let off = |v: f32, lo: f32, hi: f32| {
+        if v < lo {
+            lo - v
+        } else if v > hi {
+            v - hi
+        } else {
+            0.0
+        }
+    };
+    // Lines as runs of characters, with their extent. Score: (not level with
+    // the pointer, distance).
+    let mut best: Option<((bool, f32), usize, usize)> = None;
     let mut start = 0;
     while start < chars.len() {
         let line = chars[start].line;
         let mut end = start;
         let (mut top, mut bottom) = (f32::MAX, f32::MIN);
+        let (mut left, mut right) = (f32::MAX, f32::MIN);
         while end < chars.len() && chars[end].line == line {
-            top = top.min(chars[end].rect.y);
-            bottom = bottom.max(chars[end].rect.y + chars[end].rect.h);
+            let r = chars[end].rect;
+            top = top.min(r.y);
+            bottom = bottom.max(r.y + r.h);
+            left = left.min(r.x);
+            right = right.max(r.x + r.w);
             end += 1;
         }
-        let d = if y < top {
-            top - y
-        } else if y > bottom {
-            y - bottom
+        let (dy, dx) = (off(y, top, bottom), off(x, left, right));
+        let score = if dy == 0.0 {
+            (false, dx)
         } else {
-            0.0
+            (true, dy + dx * ACROSS_WEIGHT)
         };
-        if best.is_none_or(|(bd, ..)| d < bd) {
-            best = Some((d, start, end));
+        if best.is_none_or(|(bs, ..)| score < bs) {
+            best = Some((score, start, end));
         }
         start = end;
     }
@@ -539,6 +560,55 @@ mod tests {
             5,
             "below everything: line 1, start"
         );
+    }
+
+    /// Lines of `text` at (`x`, `y`), 10 pt wide characters, 12 pt high.
+    fn lines(rows: &[(&str, f32, f32)]) -> Vec<TextChar> {
+        let mut v = Vec::new();
+        for (line, (text, x, y)) in rows.iter().enumerate() {
+            for (i, ch) in text.chars().enumerate() {
+                v.push(TextChar {
+                    ch,
+                    rect: RectPt {
+                        x: x + i as f32 * 10.0,
+                        y: *y,
+                        w: 10.0,
+                        h: 12.0,
+                    },
+                    line: line as u32,
+                });
+            }
+        }
+        v
+    }
+
+    #[test]
+    fn a_table_row_selects_in_the_cell_under_the_pointer() {
+        // A table row read cell by cell: the work's two lines, the amount,
+        // then the firm's two lines, level with the work's.
+        let c = lines(&[
+            ("work", 0.0, 0.0),
+            ("more", 0.0, 14.0),
+            ("6,00", 100.0, 0.0),
+            ("firm", 200.0, 0.0),
+            ("index", 200.0, 14.0),
+        ]);
+        // On the firm cell's first line, after "fi": not the end of "work".
+        assert_eq!(boundary_at(&c, 222.0, 5.0), 12 + 2);
+        // On the firm cell's second line, at its start: not the end of "more".
+        assert_eq!(boundary_at(&c, 199.0, 19.0), 16);
+        // On the amount, between two digits.
+        assert_eq!(boundary_at(&c, 112.0, 5.0), 8 + 1);
+        // In the gap between the work's lines, under "w": still the work.
+        assert_eq!(boundary_at(&c, 2.0, 13.0), 0);
+        // Between columns, level with a line: the nearer cell.
+        assert_eq!(boundary_at(&c, 160.0, 5.0), 12, "the end of 6,00");
+    }
+
+    #[test]
+    fn past_a_short_last_line_stays_on_it() {
+        let c = lines(&[("a long line", 0.0, 0.0), ("end.", 0.0, 14.0)]);
+        assert_eq!(boundary_at(&c, 300.0, 20.0), 15, "end of the short line");
     }
 
     #[test]

@@ -23,11 +23,21 @@ mod toolbar_editor;
 pub use shortcuts_ui::{KeysEd, KeysView, Rec as KeysRec};
 pub use system::{CliStatus, SystemInfo, UpdateState};
 
-/// The custom accent's hex field.
+/// The hex fields (the custom accent, Page colour › Custom): one is typed
+/// in at a time.
 pub struct HexState {
     /// The digits being typed (without '#'), while editing.
     pub edit: Option<String>,
+    /// Which colour the typing sets.
+    pub target: HexTarget,
     pub focus: FocusHandle,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum HexTarget {
+    #[default]
+    Accent,
+    PageColour,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -307,7 +317,7 @@ pub fn panel(
         Section::Appearance => {
             appearance(&ws, st, themes, theme_problems, hex, toolbar_sel, window)
         }
-        Section::Reading => reading(&ws, st),
+        Section::Reading => reading(&ws, st, hex, window),
         Section::Home => home_section(&ws, st),
         Section::Library => system::library(&ws, sys, st),
         Section::FileTypes => system::file_types(&ws, sys, st),
@@ -421,6 +431,22 @@ pub fn panel(
 
 // ── sections ─────────────────────────────────────────────────────────────
 
+/// One kind of theme (light or dark): a small heading over its cards.
+fn theme_kind(label: &'static str, cards: gpui::Div, st: &Style) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(8.0))
+        .child(
+            div()
+                .text_size(px(12.0))
+                .text_color(st.c(|c| c.muted))
+                .child(label),
+        )
+        .child(cards)
+        .into_any_element()
+}
+
 #[allow(clippy::too_many_arguments)]
 fn appearance(
     ws: &WeakEntity<Workspace>,
@@ -431,11 +457,17 @@ fn appearance(
     toolbar_sel: Option<crate::toolbar::Tool>,
     window: &Window,
 ) -> AnyElement {
-    let mut theme_cards = div().flex().flex_wrap().gap(px(12.0));
+    // Light themes, then dark ones, each under its own small heading.
+    let mut light_cards = div().flex().flex_wrap().gap(px(12.0));
+    let mut dark_cards = div().flex().flex_wrap().gap(px(12.0));
     for t in themes {
+        let cards = match t.appearance {
+            kitab_theme::Appearance::Light => &mut light_cards,
+            kitab_theme::Appearance::Dark => &mut dark_cards,
+        };
         let selected = t.id == st.theme.id;
         let theme = t.clone();
-        theme_cards = theme_cards.child(choice_card(
+        *cards = std::mem::replace(cards, div()).child(choice_card(
             ElementId::Name(format!("theme-{}", t.id).into()),
             selected,
             t.name.clone().into(),
@@ -459,7 +491,8 @@ fn appearance(
         .flex()
         .flex_col()
         .gap(px(12.0))
-        .child(theme_cards)
+        .child(theme_kind("Light", light_cards, st))
+        .child(theme_kind("Dark", dark_cards, st))
         .child(system_theme_rows(ws, st, themes))
         .child(own_themes_row(ws, st, theme_problems));
     let mut density_cards = div().flex().flex_wrap().gap(px(12.0));
@@ -757,7 +790,7 @@ fn appearance(
         .into_any_element()
 }
 
-fn reading(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
+fn reading(ws: &WeakEntity<Workspace>, st: &Style, hex: &HexState, window: &Window) -> AnyElement {
     let mut nav_cards = div().flex().flex_wrap().gap(px(12.0));
     for (ix, nav) in PageNav::ALL.into_iter().enumerate() {
         nav_cards = nav_cards.child(choice_card(
@@ -906,6 +939,38 @@ fn reading(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
                     st,
                 ))
                 .child(well_row(
+                    "Speed up on long scrolls",
+                    "Keep the wheel turning for a few seconds and each notch moves further, up to three times as far. Stopping for a moment goes back to normal.",
+                    switch(
+                        "wheel-speed-up",
+                        st.wheel_speed_up,
+                        st,
+                        change(ws, |s: &mut Style| s.wheel_speed_up = !s.wheel_speed_up),
+                    ),
+                    st,
+                ))
+                .child(well_row(
+                    "Wheel over the page track",
+                    "The track in the dock. As a dial, turning the wheel up moves on to the next page. Like the page, up goes back, the way the pages scroll.",
+                    div()
+                        .id("track-wheel")
+                        .child(segmented(
+                            [("As a dial", false), ("Like the page", true)]
+                                .into_iter()
+                                .map(|(label, v)| {
+                                    (
+                                        SharedString::from(label),
+                                        st.track_wheel_like_page == v,
+                                        change(ws, move |s: &mut Style| s.track_wheel_like_page = v),
+                                    )
+                                })
+                                .collect(),
+                            st,
+                        ))
+                        .into_any_element(),
+                    st,
+                ))
+                .child(well_row(
                     "Glide at 60 frames a second",
                     "Uses about a third of the CPU while scrolling on 120 to 165 Hz screens, a little less smooth. Off, the glide follows the screen's refresh rate.",
                     switch(
@@ -942,11 +1007,13 @@ fn reading(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
         ))
         .child(group(
             "Page colour",
-            Some("For PDFs, comics, DjVu and XPS. Soft grey dims white paper to a light grey, for less glare; Dark turns white paper dark and keeps pictures' colours; Theme colours use your theme's page and text colours. Shift+I switches between the file's own colours and the one chosen here. Books and Markdown follow the theme already."),
+            Some("For PDFs, comics, DjVu and XPS. Soft grey dims white paper to a light grey, for less glare; Dark turns white paper dark and keeps pictures' colours; Theme colours use your theme's page and text colours; Custom uses a colour you pick. Shift+I switches between the file's own colours and the one chosen here. Books and Markdown follow the theme already."),
             div()
                 .id("page-colour")
                 .flex()
-                .child(segmented(
+                .flex_col()
+                .gap(px(12.0))
+                .child(div().flex().child(segmented(
                     crate::settings::PageColour::ALL
                         .into_iter()
                         .map(|v| {
@@ -964,15 +1031,18 @@ fn reading(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
                         })
                         .collect(),
                     st,
-                ))
+                )))
+                .when(st.page_colour == crate::settings::PageColour::Custom, |d| {
+                    d.child(page_colour_picker(ws, st, hex, window))
+                })
                 .into_any_element(),
             st,
         ))
         .child(group(
-            "Darker text",
+            "Sharper text",
             Some("For PDFs and XPS. Darkens the soft edges of letters so thin or light text reads crisper, much as Adobe's and Edge's PDF views draw it. Pictures on the page come out a little darker too. Off: pages exactly as the document draws them."),
             well_row(
-                "Darker text",
+                "Sharper text",
                 "",
                 switch(
                     "darker-text",
@@ -1245,12 +1315,15 @@ fn lookup_rows(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
         ));
     }
     let ws2 = ws.clone();
+    let spot = DropAnchor::default();
     let picker = crate::kbd::stop_solid(div().id("lookup-lang"), st)
+        .relative()
         .h(st.px(|m| m.control_height))
         .max_w(px(260.0))
         .px(px(12.0))
         .flex()
         .items_center()
+        .justify_between()
         .gap(px(6.0))
         .rounded(st.px(|m| m.control_radius))
         .bg(st.c(|c| c.raised))
@@ -1273,8 +1346,9 @@ fn lookup_rows(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
                 .flex_none()
                 .text_color(st.c(|c| c.muted)),
         )
+        .child(spot.probe())
         .on_click(move |e: &gpui::ClickEvent, window, cx| {
-            let at = e.position();
+            let at = spot.at(e);
             let _ = ws2.update(cx, |ws, cx| ws.lookup_language_menu(at, window, cx));
         })
         .into_any_element();
@@ -1372,18 +1446,44 @@ fn code_preview(t: kitab_theme::CodeTheme, st: &Style) -> AnyElement {
 
 pub(crate) type Click = Box<dyn Fn(&mut Window, &mut App)>;
 
+/// Where a drop-down button is, so its menu opens under the button's left
+/// edge rather than at the click (the chevron sits at the far right). Put
+/// `probe()` in the button (made `.relative()`), then open at `at(e)`.
+#[derive(Clone, Default)]
+pub(crate) struct DropAnchor(std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>);
+
+impl DropAnchor {
+    pub(crate) fn probe(&self) -> impl IntoElement {
+        let cell = self.0.clone();
+        gpui::canvas(move |b, _, _| cell.set(Some(b)), |_, _, _, _| {})
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+    }
+
+    pub(crate) fn at(&self, e: &gpui::ClickEvent) -> gpui::Point<gpui::Pixels> {
+        self.0
+            .get()
+            .map_or(e.position(), |b| point(b.left(), b.bottom() + px(4.0)))
+    }
+}
+
 /// A click handler that changes the look and saves settings.json.
 /// Settings › Appearance › Language: a dropdown, as twelve languages and
 /// System don't fit a row of buttons. It names the language System picked.
 fn language_picker(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
     let name = language_label(&st.language);
     let ws = ws.clone();
+    let spot = DropAnchor::default();
     crate::kbd::stop_solid(div().id("language"), st)
+        .relative()
         .h(st.px(|m| m.control_height))
         .max_w(px(300.0))
         .px(px(12.0))
         .flex()
         .items_center()
+        .justify_between()
         .gap(px(6.0))
         .rounded(st.px(|m| m.control_radius))
         .bg(st.c(|c| c.raised))
@@ -1402,8 +1502,9 @@ fn language_picker(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
                 .flex_none()
                 .text_color(st.c(|c| c.muted)),
         )
+        .child(spot.probe())
         .on_click(move |e: &gpui::ClickEvent, window, cx| {
-            let at = e.position();
+            let at = spot.at(e);
             let _ = ws.update(cx, |ws, cx| ws.language_menu(at, window, cx));
         })
         .into_any_element()
@@ -1495,12 +1596,15 @@ fn font_button(
     st: &Style,
     open: impl Fn(gpui::Point<gpui::Pixels>, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
+    let spot = DropAnchor::default();
     crate::kbd::stop_solid(div().id(id), st)
+        .relative()
         .h(st.px(|m| m.control_height))
         .max_w(px(300.0))
         .px(px(12.0))
         .flex()
         .items_center()
+        .justify_between()
         .gap(px(6.0))
         .rounded(st.px(|m| m.control_radius))
         .bg(st.c(|c| c.raised))
@@ -1519,7 +1623,8 @@ fn font_button(
                 .flex_none()
                 .text_color(st.c(|c| c.muted)),
         )
-        .on_click(move |e: &gpui::ClickEvent, window, cx| open(e.position(), window, cx))
+        .child(spot.probe())
+        .on_click(move |e: &gpui::ClickEvent, window, cx| open(spot.at(e), window, cx))
         .into_any_element()
 }
 
@@ -1864,7 +1969,17 @@ fn icon_row(
         .into_any_element()
 }
 
+/// `control` inside a div with its own id, so the ids of its children are
+/// scoped to it.
+fn ided(id: &'static str, control: AnyElement) -> AnyElement {
+    div().id(id).flex().child(control).into_any_element()
+}
+
 /// A row of choices, one of them on (Settings › Reading › Books).
+///
+/// Each choice's id is its label and position, so two rows that share a label
+/// at the same position (Book's own, say) need a parent with its own id:
+/// without one they share click and focus state, and only the first works.
 pub(crate) fn segmented(choices: Vec<(SharedString, bool, Click)>, st: &Style) -> AnyElement {
     let mut row = div()
         .flex()
@@ -2298,9 +2413,24 @@ fn book_rows(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
         .flex()
         .flex_col()
         .gap(px(8.0))
-        .child(well_row("Typeface", "", segmented(faces, st), st))
-        .child(well_row("Line spacing", "", segmented(lines, st), st))
-        .child(well_row("Margins", "", segmented(margins, st), st))
+        .child(well_row(
+            "Typeface",
+            "",
+            ided("book-face", segmented(faces, st)),
+            st,
+        ))
+        .child(well_row(
+            "Line spacing",
+            "",
+            ided("book-line", segmented(lines, st)),
+            st,
+        ))
+        .child(well_row(
+            "Margins",
+            "",
+            ided("book-margin", segmented(margins, st)),
+            st,
+        ))
         .into_any_element()
 }
 
@@ -2354,8 +2484,11 @@ fn read_aloud_rows(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
     };
     let pick = {
         let ws = ws.clone();
+        let spot = DropAnchor::default();
         button("read-aloud-voice", name.into())
+            .relative()
             .max_w(px(300.0))
+            .justify_between()
             .child(
                 svg()
                     .path(icon("chevron-down"))
@@ -2363,8 +2496,9 @@ fn read_aloud_rows(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
                     .flex_none()
                     .text_color(st.c(|c| c.muted)),
             )
+            .child(spot.probe())
             .on_click(move |e: &gpui::ClickEvent, window, cx| {
-                let at = e.position();
+                let at = spot.at(e);
                 let _ = ws.update(cx, |ws, cx| ws.voice_menu(at, window, cx));
             })
     };
@@ -2926,47 +3060,37 @@ fn swatch(
         .into_any_element()
 }
 
-/// The custom accent: a hex field (click and type; it applies at six digits),
-/// a hue strip to pick from, and the measured contrast on this theme.
-fn custom_picker(
+/// A hex colour field: click and type; it applies at six digits. `value` is
+/// what it shows while not typed in.
+fn hex_field(
     ws: &WeakEntity<Workspace>,
     st: &Style,
-    base: kitab_theme::Rgba,
     hex: &HexState,
+    target: HexTarget,
+    value: String,
     window: &Window,
 ) -> AnyElement {
-    let theme = st.base_theme();
-    let (ratio, adjusted) = Accent::Custom(base).measure(theme);
-    let resolved = st.c(|c| c.accent);
-    let editing = hex.edit.is_some();
+    let edit = hex.edit.as_ref().filter(|_| hex.target == target);
+    let editing = edit.is_some();
     let focused = hex.focus.is_focused(window);
-    let shown = match &hex.edit {
+    let shown = match edit {
         Some(t) => format!("#{t}"),
-        None => base.to_string(),
-    };
-    let note = if adjusted {
-        let way = if theme.appearance == Appearance::Light {
-            "darkened"
-        } else {
-            "lightened"
-        };
-        format!(
-            "{ratio:.1}:1 on {}. Kitab {way} it to 3:1 so marks stay visible.",
-            theme.name
-        )
-    } else {
-        format!("{ratio:.1}:1 on {}. Passes as it is.", theme.name)
+        None => value,
     };
     let (edit_ws, key_ws) = (ws.clone(), ws.clone());
-    let field = div()
-        .id("hex-field")
+    let id = match target {
+        HexTarget::Accent => "hex-field",
+        HexTarget::PageColour => "page-hex-field",
+    };
+    div()
+        .id(id)
         .key_context("HexField")
-        .track_focus(&hex.focus)
+        .when(editing, |d| d.track_focus(&hex.focus))
         .on_key_down(move |e: &KeyDownEvent, window, cx| {
             let _ = key_ws.update(cx, |ws, cx| ws.hex_key(e, window, cx));
         })
         .on_click(move |_, window, cx| {
-            let _ = edit_ws.update(cx, |ws, cx| ws.edit_hex(window, cx));
+            let _ = edit_ws.update(cx, |ws, cx| ws.edit_hex(target, window, cx));
         })
         .w(px(120.0))
         .h(st.px(|m| m.control_height))
@@ -2995,7 +3119,113 @@ fn custom_picker(
                     .h(px(14.0))
                     .bg(st.c(|c| c.accent)),
             )
-        });
+        })
+        .into_any_element()
+}
+
+/// Page colour › Custom: a few paper colours to start from, a hex field, and
+/// how the text will read on it.
+fn page_colour_picker(
+    ws: &WeakEntity<Workspace>,
+    st: &Style,
+    hex: &HexState,
+    window: &Window,
+) -> AnyElement {
+    let current = kitab_theme::markup::parse_hex(&st.page_colour_custom)
+        .or_else(|| kitab_theme::markup::parse_hex(kitab_theme::paper::DEFAULT))
+        .unwrap_or((255, 255, 255));
+    let rgba = |(r, g, b): (u8, u8, u8)| kitab_theme::Rgba {
+        r: f32::from(r) / 255.0,
+        g: f32::from(g) / 255.0,
+        b: f32::from(b) / 255.0,
+        a: 1.0,
+    };
+    let mut row = div().flex().flex_wrap().gap(px(14.0));
+    for (ix, (name, value)) in kitab_theme::paper::PRESETS.into_iter().enumerate() {
+        let Some(c) = kitab_theme::markup::parse_hex(value) else {
+            continue;
+        };
+        row = row.child(swatch(
+            ("page-paper", ix).into(),
+            rgba(c),
+            name,
+            c == current,
+            st,
+            change(ws, move |s| s.page_colour_custom = value.to_string()),
+        ));
+    }
+    let paper = [current.0, current.1, current.2];
+    let ink = crate::reader::tint::custom_ink(paper);
+    let ratio = kitab_theme::contrast_ratio(rgba((ink[0], ink[1], ink[2])), rgba(current));
+    let note = if ratio >= 7.0 {
+        format!("Text {ratio:.1}:1 on this paper. Reads well.")
+    } else if ratio >= 4.5 {
+        format!(
+            "Text {ratio:.1}:1 on this paper. Fine for most reading; a lighter or darker colour reads better."
+        )
+    } else {
+        format!("Text {ratio:.1}:1 on this paper. Hard to read: pick a lighter or darker colour.")
+    };
+    let value = format!("#{:02X}{:02X}{:02X}", current.0, current.1, current.2);
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(12.0))
+        .p(px(14.0))
+        .rounded(px(12.0))
+        .bg(st.c(|c| c.panel))
+        .shadow(st.well())
+        .child(row)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(14.0))
+                .child(
+                    div()
+                        .size(px(38.0))
+                        .rounded(px(10.0))
+                        .bg(hsla(rgba(current)))
+                        .shadow(st.elev()),
+                )
+                .child(hex_field(ws, st, hex, HexTarget::PageColour, value, window))
+                .child(
+                    div()
+                        .flex_1()
+                        .text_size(px(12.0))
+                        .text_color(st.c(|c| c.muted))
+                        .child(note),
+                ),
+        )
+        .into_any_element()
+}
+
+/// The custom accent: a hex field (click and type; it applies at six digits),
+/// a hue strip to pick from, and the measured contrast on this theme.
+fn custom_picker(
+    ws: &WeakEntity<Workspace>,
+    st: &Style,
+    base: kitab_theme::Rgba,
+    hex: &HexState,
+    window: &Window,
+) -> AnyElement {
+    let theme = st.base_theme();
+    let (ratio, adjusted) = Accent::Custom(base).measure(theme);
+    let resolved = st.c(|c| c.accent);
+    let note = if adjusted {
+        let way = if theme.appearance == Appearance::Light {
+            "darkened"
+        } else {
+            "lightened"
+        };
+        format!(
+            "{ratio:.1}:1 on {}. Kitab {way} it to 3:1 so marks stay visible.",
+            theme.name
+        )
+    } else {
+        format!("{ratio:.1}:1 on {}. Passes as it is.", theme.name)
+    };
+    let field = hex_field(ws, st, hex, HexTarget::Accent, base.to_string(), window);
     let mut strip = div()
         .flex()
         .w_full()

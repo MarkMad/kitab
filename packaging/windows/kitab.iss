@@ -68,12 +68,20 @@ Name: "addtopath"; Description: "Add the kitab command to the terminal (for scri
 
 [Files]
 Source: "{#SourceDir}\kitab.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#SourceDir}\kitab_shell.dll"; DestDir: "{app}"; Flags: ignoreversion
+; Explorer, the thumbnail host (COM Surrogate) and other file managers keep
+; kitab_shell.dll loaded. PrepareToInstall moves the old one aside first (see
+; MoveShellDllAside); if that fails, it's replaced at the next restart rather
+; than stopping Setup.
+Source: "{#SourceDir}\kitab_shell.dll"; DestDir: "{app}"; Flags: ignoreversion restartreplace uninsrestartdelete
 ; The kitab command (crate kitab-cli, built as kitab-cli.exe): a console
 ; program, since the windowed kitab.exe can't print to a terminal.
 Source: "{#SourceDir}\bin\kitab.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"
 Source: "..\..\NOTICE"; DestDir: "{app}"; DestName: "NOTICE.txt"
+
+[UninstallDelete]
+; Old shell extensions moved aside by an update (MoveShellDllAside).
+Type: files; Name: "{app}\*.kitab-old"
 
 [Icons]
 Name: "{autoprograms}\Kitab Reader"; Filename: "{app}\kitab.exe"; AppUserModelID: "dev.t21.kitab"
@@ -331,6 +339,40 @@ begin
     KeepEarlierChoices;
 end;
 
+{ An update: Explorer, the thumbnail host (COM Surrogate) and file managers
+  such as RustyFiles keep the old kitab_shell.dll loaded, so it can't be
+  overwritten, and closing them is no answer. Windows lets a loaded DLL be
+  renamed, so it's moved aside under a new name (they go on using it until
+  they restart), deleted at the next restart, and the new one goes in its
+  place: same name, so its registrations stay valid. Copies left by an
+  earlier update are deleted first, once nothing holds them. }
+procedure MoveShellDllAside;
+var
+  Dir, Dll, Aside: String;
+  F: TFindRec;
+begin
+  Dir := NewDir;
+  if FindFirst(Dir + '\*.kitab-old', F) then
+  try
+    repeat
+      DeleteFile(Dir + '\' + F.Name);
+    until not FindNext(F);
+  finally
+    FindClose(F);
+  end;
+  Dll := Dir + '\kitab_shell.dll';
+  if not FileExists(Dll) then
+    Exit;
+  Aside := Dll + '.' + GetDateTimeString('yyyymmddhhnnsszzz', #0, #0) + '.kitab-old';
+  if RenameFile(Dll, Aside) then
+  begin
+    RestartReplace(Aside, '');
+    Log('Moved the old shell extension aside: ' + Aside);
+  end
+  else
+    Log('Could not move the old shell extension aside; it is replaced at the next restart');
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
@@ -338,7 +380,9 @@ begin
     KeepEarlierChoices;
   Moved := (OldDir <> '') and not SameText(OldDir, NewDir);
   if Moved and (IsRunning(OldDir + '\kitab.exe') or IsRunning(OldDir + '\bin\kitab.exe')) then
-    Result := 'Kitab Reader is open (from ' + OldDir + '). Close it, then run Setup again.';
+    Result := 'Kitab Reader is open (from ' + OldDir + '). Close it, then run Setup again.'
+  else
+    MoveShellDllAside;
 end;
 
 { Remove one of the earlier copy's files; one in use (Explorer may hold

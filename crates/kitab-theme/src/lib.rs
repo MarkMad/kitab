@@ -10,6 +10,7 @@ mod code;
 mod color;
 mod density;
 pub mod markup;
+pub mod paper;
 mod theme;
 mod thumb;
 

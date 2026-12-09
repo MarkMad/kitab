@@ -337,9 +337,17 @@ impl Reader {
             }
         }
         for buttons in groups {
+            let zoom = buttons.iter().any(|b| b.id.starts_with("tool-Zoom-"));
             let mut g = group();
             for b in buttons {
                 g = g.child(self.dock_tool_button(b, upright, st, cx));
+            }
+            // The wheel over − / % / + zooms: up zooms in, as Ctrl+wheel
+            // does over the page (a book's text size, likewise).
+            if zoom {
+                g = g.on_scroll_wheel(cx.listener(|r, e: &gpui::ScrollWheelEvent, window, cx| {
+                    r.wheel_dock_zoom(e, window, cx);
+                }));
             }
             dock = dock.child(g);
         }

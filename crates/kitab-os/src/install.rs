@@ -401,11 +401,17 @@ fn unpack_dmg(dmg: &Path, dir: &Path) -> Result<PathBuf, String> {
 }
 
 /// Windows helper: wait for Kitab to close, run the setup silently, open
-/// Kitab again if asked. Paths come in as environment variables, so nothing
-/// needs quoting.
+/// Kitab again if asked. Paths come in as environment variables. Setup
+/// writes its log beside the download (`setup.log`); if it ends with an
+/// error, `PORTABLE_FAILED` is left there too, so Kitab says so when it next
+/// starts ([`take_failed_update`]) instead of quietly offering the same
+/// update again. Turning down the administrator prompt isn't a failure.
 const WINDOWS_HELPER: &str = "$p = Get-Process -Id $env:KITAB_PID -ErrorAction SilentlyContinue; \
 if ($p) { $p.WaitForExit(60000) | Out-Null }; \
-Start-Process -FilePath $env:KITAB_SETUP -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/NOCANCEL' -Wait; \
+$log = Join-Path $env:KITAB_UPDATE_DIR 'setup.log'; \
+$s = $null; \
+try { $s = Start-Process -FilePath $env:KITAB_SETUP -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/NOCANCEL',('/LOG=\"' + $log + '\"') -Wait -PassThru -ErrorAction Stop } catch {}; \
+if ($s -and $s.ExitCode -ne 0) { Set-Content -LiteralPath (Join-Path $env:KITAB_UPDATE_DIR 'PORTABLE_FAILED') -Value $s.ExitCode -ErrorAction SilentlyContinue }; \
 Remove-Item -LiteralPath $env:KITAB_SETUP -ErrorAction SilentlyContinue; \
 if ($env:KITAB_RELAUNCH -eq '1') { Start-Process -FilePath $env:KITAB_EXE }";
 
@@ -433,9 +439,9 @@ if ($LASTEXITCODE -lt 8) { Remove-Item -LiteralPath $env:KITAB_NEW -Recurse -For
 else { Set-Content -LiteralPath (Join-Path (Split-Path -Parent (Split-Path -Parent $env:KITAB_NEW)) 'PORTABLE_FAILED') -Value $LASTEXITCODE -ErrorAction SilentlyContinue }; \
 if ($env:KITAB_RELAUNCH -eq '1') { Start-Process -FilePath $env:KITAB_EXE }";
 
-/// The portable update put in when Kitab last quit didn't finish copying (a
-/// file stayed in use): true once, then the note is gone. The next check
-/// offers the update again.
+/// The update put in when Kitab last quit didn't finish (a portable copy
+/// whose file stayed in use, or Setup ending with an error): true once, then
+/// the note is gone. The next check offers the update again.
 pub fn take_failed_update() -> bool {
     let note = std::env::temp_dir()
         .join("kitab-update")
@@ -494,6 +500,10 @@ fn spawn_installer(staged: &Staged, relaunch: bool) -> std::io::Result<()> {
             ])
             .env("KITAB_PID", &pid)
             .env("KITAB_SETUP", &staged.payload)
+            .env(
+                "KITAB_UPDATE_DIR",
+                std::env::temp_dir().join("kitab-update"),
+            )
             .env("KITAB_EXE", exe)
             .env("KITAB_RELAUNCH", relaunch);
             no_window(&mut cmd);

@@ -142,6 +142,11 @@ pub struct Workspace {
     /// second on some screens) reuses it instead of building every row
     /// again: that was nearly half of each frame.
     toc_view: Option<Entity<TocView>>,
+    /// The contents list's scroll, and the sidebar pane's (Marks, Bookmarks,
+    /// Signatures): the wheel moves them further than the page (see
+    /// [`Workspace::wheel_sidebar`]).
+    toc_scroll: gpui::UniformListScrollHandle,
+    side_scroll: gpui::ScrollHandle,
     /// What the contents list last showed; it's built afresh when this
     /// changes, and reused while it doesn't.
     toc_key: Option<TocKey>,
@@ -359,6 +364,8 @@ impl Workspace {
             sidebar_closing: false,
             sidebar_serial: 0,
             toc_view: None,
+            toc_scroll: gpui::UniformListScrollHandle::new(),
+            side_scroll: gpui::ScrollHandle::new(),
             toc_key: None,
             toc_reader: None,
             toc_pages: Vec::new(),
@@ -376,6 +383,7 @@ impl Workspace {
             fresh_tabs: Vec::new(),
             hex: HexState {
                 edit: None,
+                target: settings_view::HexTarget::Accent,
                 focus: cx.focus_handle(),
             },
             tools: ToolsState::new(cx),
@@ -2264,9 +2272,44 @@ impl Workspace {
                     .collect()
             }),
         )
+        .track_scroll(self.toc_scroll.clone())
         .size_full()
         .py(px(8.0))
         .into_any_element()
+    }
+
+    /// A notch of the mouse wheel over the sidebar: on top of the list's
+    /// own step (a few text lines), enough more that it moves half again as
+    /// far as a notch moves the pages, so a long list is quick to get
+    /// through. Runs after the list has scrolled; a touchpad scrolls as it is.
+    fn wheel_sidebar(
+        &mut self,
+        e: &gpui::ScrollWheelEvent,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let gpui::ScrollDelta::Lines(l) = e.delta else {
+            return;
+        };
+        if l.y == 0.0 {
+            return;
+        }
+        let page_line = Style::get(cx).wheel_step.line_px();
+        let extra = l.y * (page_line * 1.5 - f32::from(window.line_height())).max(0.0);
+        let handle = match self.side_pane {
+            SidePane::Contents => self.toc_scroll.0.borrow().base_handle.clone(),
+            SidePane::Pages => match self.active_reader() {
+                Some(r) if !r.read(cx).is_markdown() => r.read(cx).pages_scroll(),
+                _ => self.side_scroll.clone(),
+            },
+            _ => self.side_scroll.clone(),
+        };
+        let (off, max) = (handle.offset(), handle.max_offset());
+        let y = (f32::from(off.y) + extra).clamp(-f32::from(max.height), 0.0);
+        if (y - f32::from(off.y)).abs() > f32::EPSILON {
+            handle.set_offset(gpui::point(off.x, px(y)));
+            cx.notify();
+        }
     }
 
     /// One row of the contents list; `first` is the first row in view.
@@ -3019,6 +3062,12 @@ impl Workspace {
                         .relative()
                         .flex_1()
                         .overflow_y_scroll()
+                        .track_scroll(&self.side_scroll)
+                        .on_scroll_wheel(cx.listener(
+                            |ws, e: &gpui::ScrollWheelEvent, window, cx| {
+                                ws.wheel_sidebar(e, window, cx);
+                            },
+                        ))
                         .child(col),
                     ElementId::NamedInteger("side-pane".into(), pane as u64),
                     st.animations,
@@ -5089,12 +5138,22 @@ impl Workspace {
         self.open_settings(window, cx);
     }
 
-    pub(crate) fn edit_hex(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let current = match Style::get(cx).accent {
-            Accent::Custom(c) => c.to_string().trim_start_matches('#').to_string(),
-            Accent::Preset(_) => String::new(),
+    pub(crate) fn edit_hex(
+        &mut self,
+        target: settings_view::HexTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let st = Style::get(cx);
+        let current = match target {
+            settings_view::HexTarget::Accent => match st.accent {
+                Accent::Custom(c) => c.to_string(),
+                Accent::Preset(_) => String::new(),
+            },
+            settings_view::HexTarget::PageColour => st.page_colour_custom.clone(),
         };
-        self.hex.edit = Some(current);
+        self.hex.edit = Some(current.trim_start_matches('#').to_uppercase());
+        self.hex.target = target;
         window.focus(&self.hex.focus);
         cx.notify();
     }
@@ -5126,10 +5185,26 @@ impl Workspace {
             }
         }
         let typed = self.hex.edit.clone().unwrap_or_default();
-        if typed.len() == 6
-            && let Some(Accent::Custom(c)) = Accent::parse(&format!("#{typed}"))
-        {
-            self.change_style(&move |s: &mut Style| s.set_accent(Accent::Custom(c)), cx);
+        if typed.len() == 6 {
+            match self.hex.target {
+                settings_view::HexTarget::Accent => {
+                    if let Some(Accent::Custom(c)) = Accent::parse(&format!("#{typed}")) {
+                        self.change_style(
+                            &move |s: &mut Style| s.set_accent(Accent::Custom(c)),
+                            cx,
+                        );
+                    }
+                }
+                settings_view::HexTarget::PageColour => {
+                    let hex = format!("#{typed}");
+                    if kitab_theme::markup::parse_hex(&hex).is_some() {
+                        self.change_style(
+                            &move |s: &mut Style| s.page_colour_custom = hex.clone(),
+                            cx,
+                        );
+                    }
+                }
+            }
         }
         cx.stop_propagation();
         cx.notify();

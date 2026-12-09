@@ -146,13 +146,20 @@ impl Startup {
 }
 
 impl PageColour {
-    pub const ALL: [PageColour; 4] = [Self::Original, Self::Grey, Self::Dark, Self::Theme];
+    pub const ALL: [PageColour; 5] = [
+        Self::Original,
+        Self::Grey,
+        Self::Dark,
+        Self::Theme,
+        Self::Custom,
+    ];
     pub fn label(self) -> &'static str {
         match self {
             Self::Original => "As the file has them",
             Self::Grey => "Soft grey",
             Self::Dark => "Dark",
             Self::Theme => "Theme colours",
+            Self::Custom => "Custom",
         }
     }
 }
@@ -171,7 +178,12 @@ pub enum PageColour {
     Dark,
     /// White paper takes the theme's page colour, black ink its text colour.
     Theme,
+    /// White paper takes a colour of one's own (`page_colour_custom`).
+    Custom,
 }
+
+/// Page colour › Custom until another is picked.
+pub const PAGE_COLOUR_CUSTOM: &str = kitab_theme::paper::DEFAULT;
 
 /// The gap between comic pages unless changed, the same as other documents'.
 pub const COMIC_GAP_DEFAULT: u16 = 22;
@@ -940,8 +952,16 @@ pub struct Settings {
     /// Pixels between the pages of a comic (Settings › Reading › Comics),
     /// so webtoon strips can read as one image. PDFs and the rest keep theirs.
     pub comic_gap: u16,
-    /// Settings › Reading › Darker text (PDF and XPS), off by default.
+    /// Settings › Reading › Sharper text (PDF and XPS), off by default.
     pub darker_text: bool,
+    /// The wheel over the dock's page track scrolls the way the page does
+    /// (up goes back), instead of turning it like a dial (up moves on).
+    pub track_wheel_like_page: bool,
+    /// Scrolling the wheel for a few seconds without stopping moves further
+    /// with each notch (Settings › Reading › Smooth scrolling).
+    pub wheel_speed_up: bool,
+    /// Page colour › Custom: what white paper becomes, as "#RRGGBB".
+    pub page_colour_custom: String,
     /// The main window's last place (none before the first close).
     pub window: Option<WindowPlace>,
 }
@@ -1069,6 +1089,9 @@ impl Default for Settings {
             wheel_step: WheelStep::Normal,
             comic_gap: COMIC_GAP_DEFAULT,
             darker_text: false,
+            track_wheel_like_page: false,
+            wheel_speed_up: false,
+            page_colour_custom: PAGE_COLOUR_CUSTOM.into(),
             window: None,
         }
     }
@@ -1179,6 +1202,10 @@ struct File {
     comic_gap: u16,
     /// Newer than 1.12.0: an older Kitab ignores it.
     darker_text: bool,
+    /// Newer than 1.20.1: an older Kitab ignores them.
+    track_wheel_like_page: bool,
+    wheel_speed_up: bool,
+    page_colour_custom: String,
     window: Option<WindowPlace>,
 }
 
@@ -1328,6 +1355,9 @@ impl From<Settings> for File {
             wheel_step: s.wheel_step,
             comic_gap: s.comic_gap,
             darker_text: s.darker_text,
+            track_wheel_like_page: s.track_wheel_like_page,
+            wheel_speed_up: s.wheel_speed_up,
+            page_colour_custom: s.page_colour_custom.clone(),
             window: s.window,
         }
     }
@@ -1461,6 +1491,13 @@ impl Settings {
             wheel_step: f.wheel_step,
             comic_gap: f.comic_gap.min(COMIC_GAP_MAX),
             darker_text: f.darker_text,
+            track_wheel_like_page: f.track_wheel_like_page,
+            wheel_speed_up: f.wheel_speed_up,
+            page_colour_custom: if kitab_theme::markup::parse_hex(&f.page_colour_custom).is_some() {
+                f.page_colour_custom
+            } else {
+                PAGE_COLOUR_CUSTOM.into()
+            },
             window: f.window,
         })
     }
@@ -1598,6 +1635,9 @@ mod tests {
             wheel_step: WheelStep::Short,
             comic_gap: 0,
             darker_text: true,
+            track_wheel_like_page: true,
+            wheel_speed_up: true,
+            page_colour_custom: kitab_theme::paper::PRESETS[2].1.into(),
             window: Some(WindowPlace {
                 x: 40.0,
                 y: 30.0,

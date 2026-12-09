@@ -120,6 +120,9 @@ pub struct Style {
     pub wheel_step: crate::settings::WheelStep,
     pub comic_gap: u16,
     pub darker_text: bool,
+    pub track_wheel_like_page: bool,
+    pub wheel_speed_up: bool,
+    pub page_colour_custom: String,
     /// The main window's last place, saved with the settings.
     pub window: Option<crate::settings::WindowPlace>,
 }
@@ -278,6 +281,9 @@ impl Style {
             wheel_step: s.wheel_step,
             comic_gap: s.comic_gap,
             darker_text: s.darker_text,
+            track_wheel_like_page: s.track_wheel_like_page,
+            wheel_speed_up: s.wheel_speed_up,
+            page_colour_custom: s.page_colour_custom.clone(),
             window: s.window,
         };
         style.resolve_accent();
@@ -404,6 +410,9 @@ impl Style {
             wheel_step: self.wheel_step,
             comic_gap: self.comic_gap,
             darker_text: self.darker_text,
+            track_wheel_like_page: self.track_wheel_like_page,
+            wheel_speed_up: self.wheel_speed_up,
+            page_colour_custom: self.page_colour_custom.clone(),
             window: self.window,
         }
     }

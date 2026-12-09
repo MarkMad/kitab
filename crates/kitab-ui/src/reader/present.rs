@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Presentation mode (F5, PLAN.md Phase 3): one page at a time, fitted to the
-//! whole screen on black, nothing else drawn. Right, Down, Space, PgDn, N, a
+//! Presentation mode (F5, PLAN.md Phase 3): one page at a time, or two side
+//! by side when the reader shows Two pages or Book view (GitHub #64), fitted
+//! to the whole screen on black, nothing else drawn. Right, Down, Space, PgDn, N, a
 //! click or the wheel go forward; Left, Up, PgUp, P or a right click go back;
 //! Home and End jump; a page number then Enter goes there; B (or .) blanks
 //! the screen black and W (or ,) white, any key brings the page back; the
@@ -14,7 +15,7 @@ use super::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub(super) struct Present {
-    /// The page on screen.
+    /// The page on screen (the first of the two, side by side).
     pub page: usize,
     /// The same, for render jobs to check they're still wanted.
     pub shown: Arc<AtomicU64>,
@@ -27,9 +28,29 @@ pub(super) struct Present {
     pub typed: String,
     /// When the pointer last moved: it hides after a moment still.
     pub moved: std::time::Instant,
-    /// The last page picture shown and its size: it stays up while the next
-    /// page renders (holding PgDn skims without flashing white, GitHub #20).
-    pub last: Option<(Arc<RenderImage>, (f32, f32))>,
+    /// The last pictures shown and their sizes, left to right: they stay
+    /// up while the next page renders (holding PgDn skims without flashing
+    /// white, GitHub #20).
+    pub last: Option<Vec<Shown>>,
+}
+
+/// A page picture shown and its size on screen, in logical pixels.
+type Shown = (Arc<RenderImage>, (f32, f32));
+
+/// A page's picture on screen (none yet: not even a small one is drawn) and
+/// its size there, in logical pixels.
+type Sheet = (Option<Arc<RenderImage>>, (f32, f32));
+
+/// The gap between two pages side by side, in logical pixels.
+const SPINE_GAP: f32 = 12.0;
+
+/// Pages of sizes `sizes` (points) side by side in `area` (logical px),
+/// `gap` apart, all the same height: the height they share.
+fn row_height(sizes: &[(f32, f32)], area: (f32, f32), gap: f32) -> f32 {
+    let aspect: f32 = sizes.iter().map(|&(w, h)| w.max(1.0) / h.max(1.0)).sum();
+    let gaps = gap * sizes.len().saturating_sub(1) as f32;
+    area.1
+        .min((area.0 - gaps).max(1.0) / aspect.max(f32::EPSILON))
 }
 
 /// The pointer hides once still this long.
@@ -75,7 +96,7 @@ impl Reader {
         if !self.can_present() {
             return;
         }
-        let page = self.current_page();
+        let page = self.row_lead(self.current_page());
         self.find.open = false;
         if self.markup.open {
             self.toggle_markup(cx);
@@ -104,13 +125,14 @@ impl Reader {
 
     fn present_go(&mut self, page: usize, cx: &mut Context<Self>) {
         let last = self.page_count().saturating_sub(1);
-        if let Some(p) = self.present.as_mut() {
-            let page = page.min(last);
-            if page != p.page {
-                p.page = page;
-                p.shown.store(page as u64, Ordering::Relaxed);
-                cx.notify();
-            }
+        // Side by side: the row it's in, from its first page.
+        let page = self.row_lead(page.min(last));
+        if let Some(p) = self.present.as_mut()
+            && page != p.page
+        {
+            p.page = page;
+            p.shown.store(page as u64, Ordering::Relaxed);
+            cx.notify();
         }
     }
 
@@ -118,31 +140,68 @@ impl Reader {
         let Some(p) = self.present.as_ref() else {
             return;
         };
+        // A row at a time: past its second page, or to the row before.
+        let end = self.row_partner(p.page).unwrap_or(p.page);
         // On past the last page: the next book in the folder (GitHub #9),
         // as when reading.
-        if forward && p.page + 1 >= self.page_count() {
+        if forward && end + 1 >= self.page_count() {
             cx.emit(ReaderEvent::PastEnd);
             return;
         }
-        let page = if forward {
-            p.page + 1
-        } else {
-            p.page.saturating_sub(1)
-        };
+        if !forward && p.page == 0 {
+            return;
+        }
+        let page = if forward { end + 1 } else { p.page - 1 };
         self.present_go(page, cx);
     }
 
-    /// Page `ix` fitted into `area` (logical px), from the cache or asked
-    /// for; a smaller render of it stands in meanwhile.
+    /// The pages shown together from row lead `lead`, left to right.
+    fn present_row(&self, lead: usize, right_to_left: bool) -> Vec<usize> {
+        match self.row_partner(lead) {
+            Some(partner) if right_to_left => vec![partner, lead],
+            Some(partner) => vec![lead, partner],
+            None => vec![lead],
+        }
+    }
+
+    /// The row from `lead` fitted into `area` (logical px): each page's
+    /// picture (from the cache or asked for; a smaller render of it stands
+    /// in meanwhile) and its size on screen.
+    fn present_row_images(
+        &mut self,
+        lead: usize,
+        area: (f32, f32),
+        right_to_left: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<Sheet> {
+        let pages = self.present_row(lead, right_to_left);
+        let sizes: Vec<(f32, f32)> = pages
+            .iter()
+            .map(|&ix| {
+                let s = self.page_size(ix);
+                (s.w, s.h)
+            })
+            .collect();
+        let gap = if pages.len() > 1 { SPINE_GAP } else { 0.0 };
+        let h = row_height(&sizes, area, gap);
+        pages
+            .into_iter()
+            .zip(sizes)
+            .map(|(ix, (_, ph))| self.present_image(ix, h / ph.max(1.0), window, cx))
+            .collect()
+    }
+
+    /// Page `ix` at `fit` logical px a point, from the cache or asked for; a
+    /// smaller render of it stands in meanwhile.
     fn present_image(
         &mut self,
         ix: usize,
-        area: (f32, f32),
+        fit: f32,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> (Option<Arc<RenderImage>>, (f32, f32)) {
+    ) -> Sheet {
         let size = self.page_size(ix);
-        let fit = (area.0 / size.w.max(1.0)).min(area.1 / size.h.max(1.0));
         let shown = (size.w * fit, size.h * fit);
         let scale = fit * window.scale_factor();
         let key = PageKey {
@@ -158,9 +217,10 @@ impl Reader {
         };
         let on_screen = p.shown.clone();
         let page = ix as u64;
+        // The row on screen and the rows either side (two pages each).
         let wanted: crate::engine::Wanted = Arc::new(move || {
             let now = on_screen.load(Ordering::Relaxed);
-            page + 1 >= now && page <= now + 1
+            page + 2 >= now && page <= now + 3
         });
         self.request_for(ix, key, scale, RenderFor::Thumbnail(wanted), cx);
         (self.cache.any_for_page(ix as u32, self.rotation), shown)
@@ -213,27 +273,34 @@ impl Reader {
         let page = self.present.as_ref().map_or(0, |p| p.page);
         let vp = window.viewport_size();
         let area = (f32::from(vp.width), f32::from(vp.height));
-        let (image, size) = self.present_image(page, area, window, cx);
-        // The pages either side, ready before they're asked for: going back
+        let rtl = self.right_to_left(cx);
+        let row = self.present_row_images(page, area, rtl, window, cx);
+        // The rows either side, ready before they're asked for: going back
         // is as quick as going on.
-        if page + 1 < self.page_count() {
-            let _ = self.present_image(page + 1, area, window, cx);
+        let end = self.row_partner(page).unwrap_or(page);
+        if end + 1 < self.page_count() {
+            let _ = self.present_row_images(end + 1, area, rtl, window, cx);
         }
         if page > 0 {
-            let _ = self.present_image(page - 1, area, window, cx);
+            let before = self.row_lead(page - 1);
+            let _ = self.present_row_images(before, area, rtl, window, cx);
         }
-        // Not drawn yet (not even small): the last picture stays up until it
-        // is, instead of an empty white sheet.
-        let (image, (w, h)) = match (image, self.present.as_mut()) {
-            (Some(i), Some(p)) => {
-                p.last = Some((i.clone(), size));
-                (Some(i), size)
+        // Not drawn yet (not even small): the last pictures stay up until
+        // they are, instead of an empty white sheet.
+        let sheets: Vec<Sheet> = if row.iter().all(|(i, _)| i.is_some()) {
+            if let Some(p) = self.present.as_mut() {
+                p.last = Some(
+                    row.iter()
+                        .filter_map(|(i, size)| Some((i.clone()?, *size)))
+                        .collect(),
+                );
             }
-            (None, Some(p)) => match p.last.clone() {
-                Some((i, last_size)) => (Some(i), last_size),
-                None => (None, size),
-            },
-            (image, None) => (image, size),
+            row
+        } else {
+            match self.present.as_ref().and_then(|p| p.last.clone()) {
+                Some(last) => last.into_iter().map(|(i, size)| (Some(i), size)).collect(),
+                None => row,
+            }
         };
         crate::fire_first_paint(window, cx);
         let (blank, typed, still) = self
@@ -316,10 +383,16 @@ impl Reader {
             }))
             .child(
                 div()
-                    .w(px(w))
-                    .h(px(h))
-                    .bg(gpui::white())
-                    .children(image.map(|i| img(ImageSource::Render(i)).size_full())),
+                    .flex()
+                    .items_center()
+                    .gap(px(SPINE_GAP))
+                    .children(sheets.into_iter().map(|(image, (w, h))| {
+                        div()
+                            .w(px(w))
+                            .h(px(h))
+                            .bg(gpui::white())
+                            .children(image.map(|i| img(ImageSource::Render(i)).size_full()))
+                    })),
             )
             .when_some(blank, |d, black| {
                 d.child(div().absolute().inset_0().bg(if black {
@@ -345,5 +418,25 @@ impl Reader {
                 )
             })
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::row_height;
+
+    #[test]
+    fn a_row_fits_the_screen_at_one_height() {
+        // One portrait page on a wide screen: as tall as the screen.
+        assert_eq!(row_height(&[(600.0, 800.0)], (1920.0, 1080.0), 0.0), 1080.0);
+        // Two side by side: still the screen's height, as they fit.
+        let h = row_height(&[(600.0, 800.0), (600.0, 800.0)], (1920.0, 1080.0), 12.0);
+        assert_eq!(h, 1080.0);
+        // Two landscape pages: the width decides.
+        let h = row_height(&[(800.0, 600.0), (800.0, 600.0)], (1920.0, 1080.0), 12.0);
+        assert!((h - (1920.0 - 12.0) / (2.0 * 800.0 / 600.0)).abs() < 1e-3);
+        // Different sizes share one height.
+        let h = row_height(&[(600.0, 800.0), (300.0, 800.0)], (1000.0, 1080.0), 0.0);
+        assert!((h - 1000.0 / (0.75 + 0.375)).abs() < 1e-3);
     }
 }
