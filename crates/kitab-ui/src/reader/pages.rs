@@ -63,6 +63,11 @@ impl Reader {
         self.cache.any_for_page(page, self.rotation)
     }
 
+    /// The Pages pane's scroll (the sidebar's wheel moves it further).
+    pub fn pages_scroll(&self) -> gpui::ScrollHandle {
+        self.pages.scroll.0.borrow().base_handle.clone()
+    }
+
     /// The Pages pane for the sidebar.
     pub fn pages_pane(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let count = self.page_count();

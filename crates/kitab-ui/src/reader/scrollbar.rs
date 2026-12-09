@@ -194,6 +194,7 @@ impl Reader {
             .map_or(0.0, |b: Bounds<Pixels>| f32::from(b.size.height));
         let (th, top) = self.thumb(h);
         let dragging = self.bar_grab.is_some();
+        let wide = dragging || self.bar_fade.hover.get();
         let thumb_color = if dragging {
             st.ca(|c| c.text, 0.45)
         } else {
@@ -233,25 +234,27 @@ impl Reader {
                     .left_0()
                     .size_full(),
             )
+            // The thumb widens under the pointer and while held, so it's
+            // easier to see and to grab. From the hover state `on_hover`
+            // keeps: a hover style can't change a size (it applies after
+            // layout).
             .child(
                 div()
                     .absolute()
-                    .right(px(2.0))
                     .top(px(top))
                     .h(px(th))
-                    .w(px(6.0))
                     .rounded_full()
                     .bg(thumb_color)
+                    .right(px(if wide { 0.0 } else { 2.0 }))
+                    .w(px(if wide { 10.0 } else { 6.0 }))
                     .when(!dragging, |d| {
                         d.group_hover("scroll-bar", move |d| d.bg(hover_color))
                     }),
             )
-            .when(st.scroll_bar_fade, |d| {
-                d.on_hover(cx.listener(|r, over: &bool, _, cx| {
-                    r.bar_fade.hover.set(*over);
-                    cx.notify();
-                }))
-            });
+            .on_hover(cx.listener(|r, over: &bool, _, cx| {
+                r.bar_fade.hover.set(*over);
+                cx.notify();
+            }));
         Some(if visible {
             bar.into_any_element()
         } else if !st.animations {

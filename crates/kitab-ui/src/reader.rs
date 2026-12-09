@@ -8,7 +8,7 @@ mod book;
 mod bookmarks;
 mod dock;
 mod tiles;
-mod tint;
+pub(crate) mod tint;
 pub(crate) use dock::note_toggle as note_dock_toggle;
 pub(crate) use dock::set_menu_open;
 mod editor;
@@ -389,6 +389,12 @@ pub struct Reader {
     text_zoom_acc: f32,
     /// A touchpad's movement over the page track not yet a whole step.
     track_wheel_acc: f32,
+    /// A touchpad's fine steps over the dock's zoom buttons, adding up to one.
+    dock_zoom_acc: f32,
+    /// A run of wheel notches over the page without a pause: when it began,
+    /// the last notch and its way (Settings › Reading › Speed up on long
+    /// scrolls).
+    wheel_run: Option<(std::time::Instant, std::time::Instant, bool)>,
     /// Where the last turn of the wheel over the page track sent it, and
     /// when: the next turn goes on from there, not from the page still on
     /// its way into view.
@@ -554,6 +560,22 @@ const GLIDE_TIME: f32 = 0.07;
 /// A touchpad's movement over the page track that makes one step.
 const TRACK_WHEEL_STEP: f32 = 50.0;
 
+/// Pages a notch of the wheel moves over the page track: one, or about 1 %
+/// of a long document (a 600-page book, six), so the track moves further
+/// than the page does.
+fn track_notch_pages(pages: usize) -> usize {
+    (pages / 100).max(1)
+}
+
+/// A pause longer than this between wheel notches ends a run.
+const WHEEL_RUN_GAP: Duration = Duration::from_millis(400);
+
+/// How much further a notch goes `secs` into a run of the wheel: as far as
+/// usual for the first two seconds, then more, up to three times by five.
+fn wheel_run_factor(secs: f32) -> f32 {
+    1.0 + ((secs - 2.0) / 3.0).clamp(0.0, 1.0) * 2.0
+}
+
 /// What a page render is for: the reading view (a quick preview or the sharp
 /// page) or a thumbnail in the Pages pane, with its own test for whether it
 /// is still wanted.
@@ -660,6 +682,8 @@ impl Reader {
             as_text: None,
             text_zoom_acc: 0.0,
             track_wheel_acc: 0.0,
+            dock_zoom_acc: 0.0,
+            wheel_run: None,
             track_wheel_to: None,
             book: None,
             markup: markup::MarkupState::default(),
@@ -1901,15 +1925,19 @@ impl Reader {
             let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
             [q(c.r), q(c.g), q(c.b)]
         };
+        let custom = kitab_theme::markup::parse_hex(&st.page_colour_custom)
+            .or_else(|| kitab_theme::markup::parse_hex(crate::settings::PAGE_COLOUR_CUSTOM))
+            .map_or([255; 3], |(r, g, b)| [r, g, b]);
         tint::Tint::from_setting(
             st.page_colour,
             rgb(st.theme.colors.bg),
             rgb(st.theme.colors.read),
+            custom,
         )
     }
 
     /// What is done to this document's rendered pages: its page colour, and
-    /// Settings › Reading › Darker text for PDFs and XPS (comics, DjVu and
+    /// Settings › Reading › Sharper text for PDFs and XPS (comics, DjVu and
     /// pictures are pictures: they stay as drawn).
     pub(crate) fn page_look(&self, cx: &gpui::App) -> tint::Look {
         let text_pages = self
@@ -2045,18 +2073,78 @@ impl Reader {
     /// The wheel over the page track: it turns the track like a slider, up
     /// (or right) moving on, a page a notch (a screen in Markdown, like its
     /// steppers). Not the way the page scrolls: the track is a dial, not
-    /// the page. A touchpad's fine steps add up to one; a tilting wheel or
-    /// Shift+wheel counts too.
-    fn wheel_track(&mut self, e: &ScrollWheelEvent, cx: &mut Context<Self>) {
+    /// the page, unless Settings › Reading › Wheel over the page track says
+    /// Like the page (up goes back). A long document moves about 1 % of its
+    /// pages a notch, so the track covers ground faster than the page
+    /// does. A touchpad's fine steps add up to one; a tilting wheel or
+    /// Shift+wheel counts too (right always moves on).
+    /// A notch of the wheel over the page with Speed up on long scrolls
+    /// on: how much further it goes for how long the wheel has been turning
+    /// the same way without a pause.
+    fn wheel_run_speed(&mut self, up: bool) -> f32 {
+        let now = std::time::Instant::now();
+        let start = match self.wheel_run {
+            Some((start, last, way)) if way == up && now - last < WHEEL_RUN_GAP => start,
+            _ => now,
+        };
+        self.wheel_run = Some((start, now, up));
+        wheel_run_factor((now - start).as_secs_f32())
+    }
+
+    /// The wheel over the dock's zoom buttons: a zoom step a notch (a
+    /// touchpad's fine steps add up to one), up zooming in.
+    pub(super) fn wheel_dock_zoom(
+        &mut self,
+        e: &ScrollWheelEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.stop_propagation();
         let steps = match e.delta {
             gpui::ScrollDelta::Lines(l) => {
-                self.track_wheel_acc = 0.0;
+                self.dock_zoom_acc = 0.0;
                 let y = if l.y.abs() >= l.x.abs() { l.y } else { l.x };
                 y.signum() as i32 * i32::from(y != 0.0)
             }
             gpui::ScrollDelta::Pixels(p) => {
+                self.dock_zoom_acc += f32::from(p.y);
+                let n = (self.dock_zoom_acc / TRACK_WHEEL_STEP).trunc();
+                self.dock_zoom_acc -= n * TRACK_WHEEL_STEP;
+                n as i32
+            }
+        };
+        if steps == 0 {
+            return;
+        }
+        window.focus(&self.focus);
+        for _ in 0..steps.unsigned_abs() {
+            if steps > 0 {
+                window.dispatch_action(Box::new(ZoomIn), cx);
+            } else {
+                window.dispatch_action(Box::new(ZoomOut), cx);
+            }
+        }
+    }
+
+    fn wheel_track(&mut self, e: &ScrollWheelEvent, cx: &mut Context<Self>) {
+        let flip = if Style::get(cx).track_wheel_like_page {
+            -1.0
+        } else {
+            1.0
+        };
+        let steps = match e.delta {
+            gpui::ScrollDelta::Lines(l) => {
+                self.track_wheel_acc = 0.0;
+                let y = if l.y.abs() >= l.x.abs() {
+                    l.y * flip
+                } else {
+                    l.x
+                };
+                y.signum() as i32 * i32::from(y != 0.0)
+            }
+            gpui::ScrollDelta::Pixels(p) => {
                 let (x, y) = (f32::from(p.x), f32::from(p.y));
-                self.track_wheel_acc += if y.abs() >= x.abs() { y } else { x };
+                self.track_wheel_acc += if y.abs() >= x.abs() { y * flip } else { x };
                 let n = (self.track_wheel_acc / TRACK_WHEEL_STEP).trunc();
                 self.track_wheel_acc -= n * TRACK_WHEEL_STEP;
                 n as i32
@@ -2074,10 +2162,12 @@ impl Reader {
                 // Side by side, a pair at a time (as Next page goes).
                 let lead = self.row_lead(base);
                 let last = self.page_count().saturating_sub(1);
+                let stride = track_notch_pages(self.page_count());
                 let to = if steps > 0 {
-                    (self.row_partner(lead).unwrap_or(lead) + 1).min(last)
+                    let end = self.row_partner(lead).unwrap_or(lead);
+                    self.row_lead((end + stride).min(last))
                 } else {
-                    self.row_lead(lead.saturating_sub(1))
+                    self.row_lead(lead.saturating_sub(stride))
                 };
                 self.track_wheel_to = Some((to, std::time::Instant::now()));
                 if to != base {
@@ -2431,6 +2521,7 @@ impl Reader {
         };
         let page = ix as u32;
         let look = self.page_look(cx);
+        let asked_gen = self.generation;
         // Only the reading view's renders feed the preview timing.
         let (wanted, quick): (crate::engine::Wanted, Option<bool>) = match what {
             RenderFor::Page { quick } => {
@@ -2496,6 +2587,9 @@ impl Reader {
                         if this.parked {
                             // The tab went out of sight meanwhile: it keeps
                             // only what it showed (it renders again on return).
+                        } else if asked_gen != this.generation {
+                            // Drawn for an older look or field values: it
+                            // would stand as current, so it isn't kept.
                         } else if let Some(buffer) =
                             RgbaImage::from_raw(bmp.width, bmp.height, bmp.bgra)
                         {
@@ -3148,12 +3242,20 @@ impl Reader {
         let o = self.row_overhang(self.row_lead(self.current_page()));
         self.pan_x = self.pan_x.clamp(-o, o);
         self.note_seen_pages();
-        // Page colour, Darker text or theme changed: the pages are drawn again.
+        // Page colour, Sharper text or theme changed: the pages are drawn
+        // again. The old pictures stay up until the new ones are in, so the
+        // text doesn't vanish for a moment (GitHub #65).
         let look = self.page_look(cx);
         if look != self.drawn_look {
             self.drawn_look = look;
-            self.cache.clear();
+            self.cache.mark_all_stale();
             self.generation += 1;
+            if let Some(doc) = self.doc {
+                let (engine, generation) = (self.engine.clone(), self.generation);
+                cx.background_spawn(async move { engine.set_generation(doc, generation) })
+                    .detach();
+            }
+            self.pending.clear();
             cx.notify();
         }
         // Pages painted last frame are on the GPU: one copy is enough, so
@@ -3825,7 +3927,11 @@ impl Reader {
                         // At once when smooth scrolling is off.
                         // How far a line goes: Settings › Reading ›
                         // Smooth scrolling › Scroll distance.
-                        let line = Style::get(cx).wheel_step.line_px();
+                        let st = Style::get(cx);
+                        let mut line = st.wheel_step.line_px();
+                        if st.wheel_speed_up {
+                            line *= r.wheel_run_speed(lines.y > 0.0);
+                        }
                         r.glide_by(-lines.y * line, cx);
                         cx.stop_propagation();
                     })),
@@ -4301,6 +4407,28 @@ pub fn is_markdown_path(path: &std::path::Path) -> bool {
                 "md" | "markdown" | "mdown" | "mkd" | "mkdn" | "mdx"
             ) || kitab_md::ASCIIDOC_EXTENSIONS.contains(&e.as_str())
         })
+}
+
+#[cfg(test)]
+mod wheel_tests {
+    use super::{track_notch_pages, wheel_run_factor};
+
+    #[test]
+    fn a_long_wheel_run_speeds_up_to_three_times() {
+        assert_eq!(wheel_run_factor(0.0), 1.0);
+        assert_eq!(wheel_run_factor(2.0), 1.0);
+        assert!((wheel_run_factor(3.5) - 2.0).abs() < 1e-6);
+        assert_eq!(wheel_run_factor(5.0), 3.0);
+        assert_eq!(wheel_run_factor(60.0), 3.0);
+    }
+
+    #[test]
+    fn the_track_moves_a_page_or_one_percent_a_notch() {
+        assert_eq!(track_notch_pages(0), 1);
+        assert_eq!(track_notch_pages(40), 1);
+        assert_eq!(track_notch_pages(199), 1);
+        assert_eq!(track_notch_pages(600), 6);
+    }
 }
 
 #[cfg(test)]

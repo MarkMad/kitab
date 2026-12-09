@@ -80,6 +80,12 @@ impl PageCache {
             .extend(self.map.keys().filter(|k| k.page == page).copied());
     }
 
+    /// Every picture is out of date (the page colour changed): each still
+    /// shows until its page is drawn again, as with [`PageCache::mark_stale`].
+    pub fn mark_all_stale(&mut self) {
+        self.stale.extend(self.map.keys().copied());
+    }
+
     /// Any cached rendering of this page (another zoom), to show while the sharp one renders.
     pub fn any_for_page(&self, page: u32, rotation: u16) -> Option<Arc<RenderImage>> {
         self.order
@@ -418,5 +424,24 @@ mod tests {
             40,
         );
         assert!(c.get(&k0).is_some(), "page 0 was used last and must stay");
+    }
+
+    #[test]
+    fn stale_pages_show_until_drawn_again() {
+        let key = |page| PageKey {
+            page,
+            scale_key: 64,
+            rotation: 0,
+        };
+        let mut c = PageCache::new(1000);
+        c.insert(key(0), img(), 4);
+        c.insert(key(1), img(), 4);
+        c.mark_all_stale();
+        // Missing, so they render again, but still there to show meanwhile.
+        assert!(c.get(&key(0)).is_none() && !c.contains(&key(1)));
+        assert!(c.any_for_page(0, 0).is_some() && c.any_for_page(1, 0).is_some());
+        c.insert(key(0), img(), 4);
+        assert!(c.get(&key(0)).is_some());
+        assert!(c.get(&key(1)).is_none());
     }
 }

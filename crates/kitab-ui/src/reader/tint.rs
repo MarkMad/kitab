@@ -10,13 +10,13 @@ use crate::settings::PageColour;
 /// Page colour › Soft grey: the paper white becomes.
 pub(crate) const SOFT_GREY: [u8; 3] = [0xDE, 0xDE, 0xDC];
 
-/// Settings › Reading › Darker text: how strongly the soft edges of letters
+/// Settings › Reading › Sharper text: how strongly the soft edges of letters
 /// are darkened. Each channel goes through `255 · (v / 255)^GAMMA`, so white
 /// paper and black ink stay as they are and the greys between (a letter's
 /// anti-aliased edge) darken, much as Adobe's and Edge's PDF views draw text.
 const DARKER_TEXT_GAMMA: f32 = 1.45;
 
-/// Everything done to a rendered page's pixels: Darker text, then the page
+/// Everything done to a rendered page's pixels: Sharper text, then the page
 /// colour. Compared each frame; a change draws the pages again.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub(crate) struct Look {
@@ -36,7 +36,7 @@ impl Look {
     }
 }
 
-/// Darker text: the curve above, on the colour channels (alpha kept).
+/// Sharper text: the curve above, on the colour channels (alpha kept).
 pub(crate) fn darken_text(bgra: &mut [u8]) {
     static CURVE: std::sync::LazyLock<[u8; 256]> = std::sync::LazyLock::new(|| {
         std::array::from_fn(|v| ((v as f32 / 255.0).powf(DARKER_TEXT_GAMMA) * 255.0).round() as u8)
@@ -46,6 +46,17 @@ pub(crate) fn darken_text(bgra: &mut [u8]) {
         p[0] = curve[p[0] as usize];
         p[1] = curve[p[1] as usize];
         p[2] = curve[p[2] as usize];
+    }
+}
+
+/// The ink for a custom paper colour: black on a light paper, a soft white
+/// on a dark one (so a dark custom colour still reads).
+pub(crate) fn custom_ink(paper: [u8; 3]) -> [u8; 3] {
+    let [r, g, b] = paper.map(f32::from);
+    if 0.2126 * r + 0.7152 * g + 0.0722 * b >= 128.0 {
+        [0, 0, 0]
+    } else {
+        [0xE6, 0xE6, 0xE6]
     }
 }
 
@@ -61,7 +72,13 @@ pub(crate) enum Tint {
 }
 
 impl Tint {
-    pub(crate) fn from_setting(c: PageColour, paper: [u8; 3], ink: [u8; 3]) -> Option<Tint> {
+    /// `paper` and `ink` are the theme's; `custom` is Page colour › Custom's paper.
+    pub(crate) fn from_setting(
+        c: PageColour,
+        paper: [u8; 3],
+        ink: [u8; 3],
+        custom: [u8; 3],
+    ) -> Option<Tint> {
         match c {
             PageColour::Original => None,
             PageColour::Grey => Some(Tint::Theme {
@@ -70,6 +87,10 @@ impl Tint {
             }),
             PageColour::Dark => Some(Tint::Dark),
             PageColour::Theme => Some(Tint::Theme { paper, ink }),
+            PageColour::Custom => Some(Tint::Theme {
+                paper: custom,
+                ink: custom_ink(custom),
+            }),
         }
     }
 
@@ -162,11 +183,23 @@ mod tests {
 
     #[test]
     fn soft_grey_dims_paper_and_keeps_ink() {
-        let t = Tint::from_setting(PageColour::Grey, [9, 9, 9], [200, 200, 200]).unwrap();
+        let t =
+            Tint::from_setting(PageColour::Grey, [9, 9, 9], [200, 200, 200], [1, 2, 3]).unwrap();
         assert_eq!(px(t, [255, 255, 255]), SOFT_GREY);
         assert_eq!(px(t, [0, 0, 0]), [0, 0, 0]);
         let red = px(t, [220, 30, 30]);
         assert!(red[0] > red[1] + 100, "red stays red: {red:?}");
+    }
+
+    #[test]
+    fn custom_paper_takes_ink_that_reads_on_it() {
+        let sepia =
+            Tint::from_setting(PageColour::Custom, [0; 3], [0; 3], [0xF4, 0xEC, 0xD8]).unwrap();
+        assert_eq!(px(sepia, [255, 255, 255]), [0xF4, 0xEC, 0xD8]);
+        assert_eq!(px(sepia, [0, 0, 0]), [0, 0, 0]);
+        let night = Tint::from_setting(PageColour::Custom, [0; 3], [0; 3], [30, 30, 34]).unwrap();
+        assert_eq!(px(night, [255, 255, 255]), [30, 30, 34]);
+        assert!(px(night, [0, 0, 0])[0] > 200, "light ink on dark paper");
     }
 
     #[test]
@@ -176,7 +209,7 @@ mod tests {
             [c.r, c.g, c.b].map(|v| (v * 255.0).round() as u8)
         };
         // Soft grey: its grey, not white.
-        let grey = Tint::from_setting(PageColour::Grey, [0; 3], [0; 3]).unwrap();
+        let grey = Tint::from_setting(PageColour::Grey, [0; 3], [0; 3], [0; 3]).unwrap();
         assert_eq!(rgb(grey), SOFT_GREY);
         // Dark: near black.
         let dark = rgb(Tint::Dark);

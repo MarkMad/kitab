@@ -102,7 +102,7 @@ const INDEX: &[(Section, &str, &str)] = &[
     (
         Section::Reading,
         "Smooth scrolling",
-        "glide wheel mouse animation scroll inertia fluid refresh rate hz 120 144 165 fps frames distance speed step notch far",
+        "glide wheel mouse animation scroll inertia fluid refresh rate hz 120 144 165 fps frames distance speed step notch far accelerate acceleration faster speed up long page track dock dial direction reverse invert",
     ),
     (
         Section::Reading,
@@ -142,7 +142,7 @@ const INDEX: &[(Section, &str, &str)] = &[
     (
         Section::Reading,
         "Page colour",
-        "dark mode night invert colours colors pdf comic djvu sepia theme paper eye strain shift+i toggle shortcut",
+        "dark mode night invert colours colors pdf comic djvu sepia theme paper eye strain shift+i toggle shortcut custom own colour color background hex cream",
     ),
     (
         Section::Reading,
@@ -204,8 +204,8 @@ const INDEX: &[(Section, &str, &str)] = &[
     ),
     (
         Section::Reading,
-        "Darker text",
-        "darker bolder text blurry sharp crisp thin light faint letters contrast pdf xps adobe edge",
+        "Sharper text",
+        "sharper darker bolder text blurry sharp crisp thin light faint letters contrast pdf xps adobe edge",
     ),
     (
         Section::Reading,

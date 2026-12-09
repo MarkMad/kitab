@@ -45,7 +45,42 @@ pub(super) struct Tiles {
 }
 
 impl Tiles {
+    /// This tile from an older generation (the page colour changed, or a
+    /// field was filled in), to show until the new one is in.
+    fn stand_in(&self, key: &TileKey) -> Option<(TileKey, Arc<RenderImage>)> {
+        let k = *self.order.iter().rev().find(|k| {
+            k.generation != key.generation
+                && TileKey {
+                    generation: key.generation,
+                    ..**k
+                } == *key
+        })?;
+        Some((k, self.map.get(&k)?.clone()))
+    }
+
     fn insert(&mut self, key: TileKey, image: Arc<RenderImage>) {
+        // Older generations' copies of this tile were only stand-ins.
+        let same_place = |k: &TileKey| {
+            k.generation != key.generation
+                && TileKey {
+                    generation: key.generation,
+                    ..*k
+                } == key
+        };
+        let gone: Vec<TileKey> = self
+            .order
+            .iter()
+            .filter(|k| same_place(k))
+            .copied()
+            .collect();
+        if !gone.is_empty() {
+            self.order.retain(|k| !same_place(k));
+            for k in gone {
+                if let Some(old) = self.map.remove(&k) {
+                    self.evicted.push(old);
+                }
+            }
+        }
         if let Some(old) = self.map.insert(key, image) {
             self.evicted.push(old);
         } else {
@@ -192,22 +227,26 @@ impl Reader {
                 if rect.w == 0 || rect.h == 0 {
                     continue;
                 }
-                match self.tiles.map.get(&key) {
-                    Some(image) => {
-                        if !image.kitab_is_husk() {
-                            fresh.push(key);
-                        }
-                        out.push(
-                            img(ImageSource::Render(image.clone()))
-                                .absolute()
-                                .left(px(rect.x as f32 / sf))
-                                .top(px(rect.y as f32 / sf))
-                                .w(px(rect.w as f32 / sf))
-                                .h(px(rect.h as f32 / sf))
-                                .into_any_element(),
-                        )
+                let shown = match self.tiles.map.get(&key) {
+                    Some(image) => Some((key, image.clone())),
+                    None => {
+                        self.request_tile(key, rect, scale, cx);
+                        self.tiles.stand_in(&key)
                     }
-                    None => self.request_tile(key, rect, scale, cx),
+                };
+                if let Some((shown_key, image)) = shown {
+                    if !image.kitab_is_husk() {
+                        fresh.push(shown_key);
+                    }
+                    out.push(
+                        img(ImageSource::Render(image))
+                            .absolute()
+                            .left(px(rect.x as f32 / sf))
+                            .top(px(rect.y as f32 / sf))
+                            .w(px(rect.w as f32 / sf))
+                            .h(px(rect.h as f32 / sf))
+                            .into_any_element(),
+                    );
                 }
             }
         }
@@ -312,5 +351,39 @@ mod tests {
         assert!(tiles.map.is_empty() && tiles.order.is_empty());
         assert_eq!(tiles.take_evicted().len(), 3);
         assert!(tiles.take_evicted().is_empty());
+    }
+
+    #[test]
+    fn an_older_tile_stands_in_until_its_replacement_lands() {
+        use super::*;
+        let tile = || {
+            Arc::new(RenderImage::new([image::Frame::new(
+                image::RgbaImage::new(1, 1),
+            )]))
+        };
+        let key = |generation, tx| TileKey {
+            page: 0,
+            scale_key: 1,
+            rotation: 0,
+            generation,
+            tx,
+            ty: 0,
+        };
+        let mut tiles = Tiles::default();
+        tiles.insert(key(1, 0), tile());
+        tiles.insert(key(1, 1), tile());
+        // The page colour changed: generation 2 has no tiles yet.
+        assert_eq!(tiles.stand_in(&key(2, 0)).map(|(k, _)| k), Some(key(1, 0)));
+        assert!(
+            tiles.stand_in(&key(2, 5)).is_none(),
+            "another place has none"
+        );
+        // The new tile replaces the old one, which goes to the GPU release list.
+        tiles.insert(key(2, 0), tile());
+        assert!(tiles.stand_in(&key(3, 0)).map(|(k, _)| k) == Some(key(2, 0)));
+        assert!(!tiles.map.contains_key(&key(1, 0)));
+        assert!(tiles.map.contains_key(&key(1, 1)));
+        assert_eq!(tiles.order.len(), 2);
+        assert_eq!(tiles.take_evicted().len(), 1);
     }
 }
