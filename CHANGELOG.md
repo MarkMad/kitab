@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.30.0] - 2026-12-09
+
+Presentation in two pages, your own page colour, smoother page colour switching, more control over the mouse wheel, and updates that install while File Explorer holds Kitab's files.
+
+### Added
+- **Presentation mode shows two pages** when the reader shows Two pages or Book view: side by side at one height, the cover on its own in Book view, a pair at a time (#64).
+- **Custom page colour** (Settings › Reading › Page colour › Custom): pick Sepia, Cream, Sage, Mist or Slate, or type any hex colour. It is saved in settings.json as `page_colour_custom`, the measured contrast shows beside it, and on a dark paper the text turns light.
+- **Wheel over the page track** (Settings › Reading › Smooth scrolling): As a dial, as before (up moves on), or Like the page (up goes back, the way the pages scroll).
+- **Speed up on long scrolls** (Settings › Reading › Smooth scrolling, off by default): keep the mouse wheel turning for a few seconds and each notch moves further, up to three times as far.
+- **The mouse wheel over the dock's zoom buttons zooms**: up zooms in, as Ctrl+wheel does over the page.
+
+### Changed
+- **The sidebar scrolls further per wheel notch** than the pages do, so long contents lists and page thumbnails are quicker to get through, and in a long document a notch on the page track moves about 1 % of its pages.
+- **The scroll bar thumb widens** under the pointer and while you drag it.
+- **Themes are grouped** under Light and Dark in Settings › Appearance.
+- **Darker text is now Sharper text** (Settings › Reading). The setting in settings.json is still `darker_text`.
+
+### Fixed
+- **Updating no longer needs File Explorer or other file managers closed.** Explorer, the thumbnail host (COM Surrogate) and file managers such as RustyFiles keep Kitab's shell extension loaded, which stopped Setup from replacing it. Setup now moves the old one aside, and if an in-app update still fails, Kitab says so at the next start.
+- **Book's own can be picked again** for Line spacing and Margins in Settings › Reading › Books (#63).
+- **Switching the page colour keeps the text on screen.** The page stays in its old colours until the new ones are drawn, instead of flashing an empty sheet or a blurry preview (#65).
+
 ## [1.20.1] - 2026-12-07
 
 Settings drop-downs look and open where you'd expect.
